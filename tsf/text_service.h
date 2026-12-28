@@ -84,6 +84,8 @@ private:
     void uninitThreadMgrEventSink();
     bool initKeyEventSink();
     void uninitKeyEventSink();
+    void syncPreservedKeys();
+    void uninitPreservedKeys();
     void initLangBar();
     void uninitLangBar();
     void initDisplayAttributeAtom();
@@ -118,7 +120,8 @@ private:
     EzCoreEngine engine_;
     bool engineReady_ = false;
     bool isChineseMode_ = true;
-    ShiftTapDetector shiftTap_;
+    bool leftShiftPreserved_ = false;
+    bool ctrlSpacePreserved_ = false;
 
     EzWindowsSettings settings_;
     std::string settingsPath_;

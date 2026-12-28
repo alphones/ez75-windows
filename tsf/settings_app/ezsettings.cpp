@@ -389,9 +389,9 @@ void createControls(HWND hwnd, AppState &st, HINSTANCE hInst) {
     makeLabel(L"中／英切換快捷鍵：", 20, y + 3, 210, 22);
     st.cbToggleKey = makeCombo(240, y, 220, IDC_TOGGLE_KEY);
     SendMessageW(st.cbToggleKey, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"Shift 單擊 與 Ctrl+Space"));
+                 reinterpret_cast<LPARAM>(L"左 Shift 單擊 與 Ctrl+Space"));
     SendMessageW(st.cbToggleKey, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"僅 Shift 單擊"));
+                 reinterpret_cast<LPARAM>(L"僅左 Shift 單擊"));
     SendMessageW(st.cbToggleKey, CB_ADDSTRING, 0,
                  reinterpret_cast<LPARAM>(L"僅 Ctrl+Space"));
     SendMessageW(st.cbToggleKey, CB_ADDSTRING, 0,

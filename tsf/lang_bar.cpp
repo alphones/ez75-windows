@@ -3,10 +3,12 @@
 #include "dllmain.h"
 #include "guids.h"
 #include "resource.h"
+#include "window_layout.h"
 
 #include <oleauto.h>
 #include <olectl.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace ez75::tsf {
@@ -37,7 +39,8 @@ EzLangBarButton::~EzLangBarButton() {
 
 void EzLangBarButton::notifyUpdate() {
     if (sink_ != nullptr) {
-        sink_->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+        sink_->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP |
+                        TF_LBI_STATUS);
     }
 }
 
@@ -79,7 +82,7 @@ STDMETHODIMP EzLangBarButton::GetInfo(TF_LANGBARITEMINFO *pInfo) {
         return E_INVALIDARG;
     }
     pInfo->clsidService = CLSID_Ez75TextService;
-    pInfo->guidItem = GUID_Ez75LangBarItem;
+    pInfo->guidItem = GUID_LBI_INPUTMODE;
     pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
     pInfo->ulSort = 0;
     wcscpy_s(pInfo->szDescription, ARRAYSIZE(pInfo->szDescription),
@@ -151,11 +154,17 @@ STDMETHODIMP EzLangBarButton::GetIcon(HICON *phIcon) {
     if (phIcon == nullptr) {
         return E_INVALIDARG;
     }
+    const bool zh = isChineseFn_ ? isChineseFn_() : true;
     const int cx = GetSystemMetrics(SM_CXSMICON);
     const int cy = GetSystemMetrics(SM_CYSMICON);
-    *phIcon = static_cast<HICON>(LoadImageW(
-        g_hInst, MAKEINTRESOURCEW(IDI_EZ75_ICON), IMAGE_ICON, cx, cy,
-        LR_DEFAULTCOLOR));
+    const int sizePx = (std::max)(16, (std::max)(cx, cy));
+    HICON icon = createModeTextIcon(zh ? L'輕' : L'英', sizePx);
+    if (icon == nullptr) {
+        icon = static_cast<HICON>(LoadImageW(
+            g_hInst, MAKEINTRESOURCEW(IDI_EZ75_ICON), IMAGE_ICON, cx, cy,
+            LR_DEFAULTCOLOR));
+    }
+    *phIcon = icon;
     return (*phIcon != nullptr) ? S_OK : E_FAIL;
 }
 

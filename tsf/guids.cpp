@@ -23,3 +23,13 @@ DEFINE_GUID(GUID_Ez75DisplayAttributeInput,
 // {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9014}
 DEFINE_GUID(GUID_Ez75LangBarItem,
             0x7b4e2a91, 0x6c3d, 0x4f8a, 0x9e, 0x12, 0x3d, 0x5c, 0x7a, 0x8b, 0x90, 0x14);
+
+// {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9015}
+DEFINE_GUID(GUID_Ez75PreservedKeyLeftShift,
+            0x7b4e2a91, 0x6c3d, 0x4f8a, 0x9e, 0x12, 0x3d, 0x5c, 0x7a, 0x8b, 0x90, 0x15);
+
+// {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9016}
+DEFINE_GUID(GUID_Ez75PreservedKeyCtrlSpace,
+            0x7b4e2a91, 0x6c3d, 0x4f8a, 0x9e, 0x12, 0x3d, 0x5c, 0x7a, 0x8b, 0x90, 0x16);
+
+// Note: GUID_LBI_INPUTMODE is provided by Windows SDK uuid.lib (msctf_g.obj).

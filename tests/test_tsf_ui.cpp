@@ -154,6 +154,22 @@ void testCandidateWindowLifecycle() {
     assert(win.hwnd() == nullptr);
 }
 
+void testModeTextIcons() {
+    for (wchar_t ch : {L'輕', L'英'}) {
+        HICON hIcon = ez75::tsf::createModeTextIcon(ch, 24);
+        assert(hIcon != nullptr);
+        ICONINFO ii{};
+        assert(GetIconInfo(hIcon, &ii));
+        if (ii.hbmMask != nullptr) {
+            DeleteObject(ii.hbmMask);
+        }
+        if (ii.hbmColor != nullptr) {
+            DeleteObject(ii.hbmColor);
+        }
+        DestroyIcon(hIcon);
+    }
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -161,6 +177,7 @@ int wmain(int argc, wchar_t **argv) {
     testIcoFile(argv[2]);
     testWindowPlacement();
     testDllEmbeddedIcon(argv[1]);
+    testModeTextIcons();
     testCandidateWindowLifecycle();
     std::cout << "All ez75 TSF UI & icon tests passed.\n";
     return 0;

@@ -25,6 +25,8 @@ UINT getDpiForPointOrWindow(POINT pt, HWND hwnd);
 
 RECT getWorkAreaForRect(const RECT &rc);
 
+HICON createModeTextIcon(wchar_t ch, int sizePx);
+
 } // namespace ez75::tsf
 
 #endif

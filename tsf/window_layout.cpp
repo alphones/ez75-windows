@@ -1,6 +1,8 @@
 #include "window_layout.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 
 namespace ez75::tsf {
 
@@ -84,6 +86,123 @@ RECT getWorkAreaForRect(const RECT &rc) {
     RECT fallback{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &fallback, 0);
     return fallback;
+}
+
+namespace {
+
+bool isTaskbarLightTheme() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false; // default dark taskbar on Win10/11
+    }
+    DWORD val = 0;
+    DWORD type = 0;
+    DWORD size = sizeof(val);
+    const LONG status = RegQueryValueExW(
+        hKey, L"SystemUsesLightTheme", nullptr, &type,
+        reinterpret_cast<LPBYTE>(&val), &size);
+    RegCloseKey(hKey);
+    if (status != ERROR_SUCCESS || type != REG_DWORD) {
+        return false;
+    }
+    return val != 0;
+}
+
+} // namespace
+
+HICON createModeTextIcon(wchar_t ch, int sizePx) {
+    if (sizePx <= 0) {
+        return nullptr;
+    }
+
+    const bool lightTaskbar = isTaskbarLightTheme();
+    const uint32_t fgR = lightTaskbar ? 0x1Bu : 0xFFu;
+    const uint32_t fgG = lightTaskbar ? 0x1Du : 0xFFu;
+    const uint32_t fgB = lightTaskbar ? 0x21u : 0xFFu;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = sizePx;
+    bmi.bmiHeader.biHeight = -sizePx; // top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = nullptr;
+    HDC screenDc = GetDC(nullptr);
+    HDC memDc = CreateCompatibleDC(screenDc);
+    HBITMAP colorBmp =
+        CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+
+    if (memDc == nullptr || colorBmp == nullptr || bits == nullptr) {
+        if (colorBmp != nullptr) {
+            DeleteObject(colorBmp);
+        }
+        if (memDc != nullptr) {
+            DeleteDC(memDc);
+        }
+        return nullptr;
+    }
+
+    const size_t pixelCount =
+        static_cast<size_t>(sizePx) * static_cast<size_t>(sizePx);
+    std::memset(bits, 0, pixelCount * 4);
+
+    HGDIOBJ oldBmp = SelectObject(memDc, colorBmp);
+    const int fontH = -MulDiv(sizePx, 82, 100);
+    HFONT font = CreateFontW(fontH, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                             DEFAULT_PITCH | FF_SWISS,
+                             L"Microsoft JhengHei UI");
+    HGDIOBJ oldFont = (font != nullptr) ? SelectObject(memDc, font) : nullptr;
+
+    SetBkMode(memDc, TRANSPARENT);
+    SetTextColor(memDc, RGB(255, 255, 255));
+    RECT rc{0, 0, sizePx, sizePx};
+    wchar_t text[2]{ch, L'\0'};
+    DrawTextW(memDc, text, 1, &rc,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    GdiFlush();
+
+    if (oldFont != nullptr) {
+        SelectObject(memDc, oldFont);
+    }
+    if (font != nullptr) {
+        DeleteObject(font);
+    }
+    SelectObject(memDc, oldBmp);
+    DeleteDC(memDc);
+
+    // Convert grayscale glyph intensity into premultiplied ARGB
+    auto *px = static_cast<uint32_t *>(bits);
+    for (size_t i = 0; i < pixelCount; ++i) {
+        const uint32_t a = (px[i] >> 16) & 0xFFu;
+        const uint32_t r = (fgR * a) / 255u;
+        const uint32_t g = (fgG * a) / 255u;
+        const uint32_t b = (fgB * a) / 255u;
+        px[i] = (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    HBITMAP maskBmp = CreateBitmap(sizePx, sizePx, 1, 1, nullptr);
+    if (maskBmp == nullptr) {
+        DeleteObject(colorBmp);
+        return nullptr;
+    }
+
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmMask = maskBmp;
+    ii.hbmColor = colorBmp;
+    HICON icon = CreateIconIndirect(&ii);
+
+    DeleteObject(maskBmp);
+    DeleteObject(colorBmp);
+    return icon;
 }
 
 } // namespace ez75::tsf

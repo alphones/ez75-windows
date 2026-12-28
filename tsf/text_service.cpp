@@ -14,9 +14,12 @@ namespace ez75::tsf {
 
 namespace {
 
-bool isCtrlSpaceToggle(UINT vk, const EzKeyEvent &ev) {
-    return vk == VK_SPACE && ev.ctrl && !ev.alt && !ev.win;
-}
+constexpr TF_PRESERVEDKEY kPreservedLeftShift = {
+    VK_SHIFT, TF_MOD_ON_KEYUP | TF_MOD_LSHIFT};
+constexpr TF_PRESERVEDKEY kPreservedCtrlSpace = {VK_SPACE, TF_MOD_CONTROL};
+
+constexpr wchar_t kDescLeftShift[] = L"Ez75 Toggle Chinese/English (Left Shift)";
+constexpr wchar_t kDescCtrlSpace[] = L"Ez75 Toggle Chinese/English (Ctrl+Space)";
 
 void setCompartmentDword(ITfThreadMgr *threadMgr, TfClientId clientId,
                          REFGUID rguid, DWORD value) {
@@ -153,7 +156,7 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
     initDisplayAttributeAtom();
     initLangBar();
     isChineseMode_ = true;
-    shiftTap_.reset();
+    syncPreservedKeys();
     updateInputModeCompartments();
     return S_OK;
 }
@@ -181,8 +184,8 @@ STDMETHODIMP EzTextService::Deactivate() {
         engine_.flushLearning();
     }
     engineReady_ = false;
-    shiftTap_.reset();
 
+    uninitPreservedKeys();
     uninitKeyEventSink();
     uninitThreadMgrEventSink();
 
@@ -253,6 +256,73 @@ void EzTextService::uninitKeyEventSink() {
         keyMgr != nullptr) {
         keyMgr->UnadviseKeyEventSink(clientId_);
         keyMgr->Release();
+    }
+}
+
+void EzTextService::syncPreservedKeys() {
+    if (threadMgr_ == nullptr || clientId_ == TF_CLIENTID_NULL) {
+        return;
+    }
+    ITfKeystrokeMgr *keyMgr = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(
+            IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) ||
+        keyMgr == nullptr) {
+        return;
+    }
+
+    const bool wantShift = isShiftToggleEnabled();
+    if (wantShift && !leftShiftPreserved_) {
+        if (SUCCEEDED(keyMgr->PreserveKey(
+                clientId_, GUID_Ez75PreservedKeyLeftShift, &kPreservedLeftShift,
+                kDescLeftShift, static_cast<ULONG>(wcslen(kDescLeftShift))))) {
+            leftShiftPreserved_ = true;
+        }
+    } else if (!wantShift && leftShiftPreserved_) {
+        keyMgr->UnpreserveKey(GUID_Ez75PreservedKeyLeftShift,
+                              &kPreservedLeftShift);
+        leftShiftPreserved_ = false;
+    }
+
+    const bool wantCtrlSpace = isCtrlSpaceToggleEnabled();
+    if (wantCtrlSpace && !ctrlSpacePreserved_) {
+        if (SUCCEEDED(keyMgr->PreserveKey(
+                clientId_, GUID_Ez75PreservedKeyCtrlSpace, &kPreservedCtrlSpace,
+                kDescCtrlSpace, static_cast<ULONG>(wcslen(kDescCtrlSpace))))) {
+            ctrlSpacePreserved_ = true;
+        }
+    } else if (!wantCtrlSpace && ctrlSpacePreserved_) {
+        keyMgr->UnpreserveKey(GUID_Ez75PreservedKeyCtrlSpace,
+                              &kPreservedCtrlSpace);
+        ctrlSpacePreserved_ = false;
+    }
+
+    keyMgr->Release();
+}
+
+void EzTextService::uninitPreservedKeys() {
+    if (threadMgr_ == nullptr) {
+        leftShiftPreserved_ = false;
+        ctrlSpacePreserved_ = false;
+        return;
+    }
+    ITfKeystrokeMgr *keyMgr = nullptr;
+    if (SUCCEEDED(threadMgr_->QueryInterface(
+            IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) &&
+        keyMgr != nullptr) {
+        if (leftShiftPreserved_) {
+            keyMgr->UnpreserveKey(GUID_Ez75PreservedKeyLeftShift,
+                                  &kPreservedLeftShift);
+            leftShiftPreserved_ = false;
+        }
+        if (ctrlSpacePreserved_) {
+            keyMgr->UnpreserveKey(GUID_Ez75PreservedKeyCtrlSpace,
+                                  &kPreservedCtrlSpace);
+            ctrlSpacePreserved_ = false;
+        }
+        keyMgr->Release();
+    } else {
+        leftShiftPreserved_ = false;
+        ctrlSpacePreserved_ = false;
     }
 }
 
@@ -411,6 +481,7 @@ void EzTextService::maybeReloadSettings() {
     }
     if (reloadSettingsIfChanged(settingsPath_, settingsMtime_, settings_)) {
         engine_.setConfig(settings_.core);
+        syncPreservedKeys();
     }
 }
 
@@ -481,7 +552,6 @@ STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
         }
     }
     setActiveContext(nullptr);
-    shiftTap_.reset();
     if (engineReady_) {
         engine_.reset(true);
         engine_.flushLearning();
@@ -504,7 +574,6 @@ STDMETHODIMP EzTextService::OnPopContext(ITfContext *pic) {
 STDMETHODIMP EzTextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
         hideCandidateWindow();
-        shiftTap_.reset();
         if (engineReady_) {
             engine_.flushLearning();
         }
@@ -519,9 +588,11 @@ STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
     }
     *pfEaten = FALSE;
 
-    const UINT vk = static_cast<UINT>(wParam);
-    shiftTap_.onKeyDown(vk);
+    if (!isChineseMode_ || !engineReady_) {
+        return S_OK;
+    }
 
+    const UINT vk = static_cast<UINT>(wParam);
     BYTE kbdState[256]{};
     if (!GetKeyboardState(kbdState)) {
         return S_OK;
@@ -529,15 +600,6 @@ STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
     const HKL hkl = GetKeyboardLayout(0);
     const EzKeyEvent ev =
         translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
-
-    if (isCtrlSpaceToggleEnabled() && isCtrlSpaceToggle(vk, ev)) {
-        *pfEaten = TRUE;
-        return S_OK;
-    }
-
-    if (!isChineseMode_ || !engineReady_) {
-        return S_OK;
-    }
 
     if (engine_.mode() == EzMode::IDLE) {
         maybeReloadSettings();
@@ -577,7 +639,10 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
     }
     *pfEaten = FALSE;
 
-    const UINT vk = static_cast<UINT>(wParam);
+    if (!isChineseMode_ || !engineReady_) {
+        return S_OK;
+    }
+
     BYTE kbdState[256]{};
     if (!GetKeyboardState(kbdState)) {
         return S_OK;
@@ -585,16 +650,6 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
     const HKL hkl = GetKeyboardLayout(0);
     const EzKeyEvent ev =
         translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
-
-    if (isCtrlSpaceToggleEnabled() && isCtrlSpaceToggle(vk, ev)) {
-        toggleChineseMode(pic);
-        *pfEaten = TRUE;
-        return S_OK;
-    }
-
-    if (!isChineseMode_ || !engineReady_) {
-        return S_OK;
-    }
 
     EzProcessResult res = engine_.handleKeyEvent(ev);
     *pfEaten = res.handled ? TRUE : FALSE;
@@ -608,19 +663,13 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
 
 STDMETHODIMP EzTextService::OnTestKeyUp(ITfContext *pic, WPARAM wParam,
                                         LPARAM lParam, BOOL *pfEaten) {
+    UNREFERENCED_PARAMETER(pic);
+    UNREFERENCED_PARAMETER(wParam);
     UNREFERENCED_PARAMETER(lParam);
     if (pfEaten == nullptr) {
         return E_INVALIDARG;
     }
     *pfEaten = FALSE;
-
-    const UINT vk = static_cast<UINT>(wParam);
-    if (shiftTap_.onKeyUp(vk)) {
-        if (isShiftToggleEnabled() &&
-            (!engineReady_ || engine_.mode() == EzMode::IDLE)) {
-            toggleChineseMode(pic);
-        }
-    }
     return S_OK;
 }
 
@@ -638,12 +687,19 @@ STDMETHODIMP EzTextService::OnKeyUp(ITfContext *pic, WPARAM wParam,
 
 STDMETHODIMP EzTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
                                            BOOL *pfEaten) {
-    UNREFERENCED_PARAMETER(pic);
-    UNREFERENCED_PARAMETER(rguid);
     if (pfEaten == nullptr) {
         return E_INVALIDARG;
     }
     *pfEaten = FALSE;
+
+    if ((IsEqualGUID(rguid, GUID_Ez75PreservedKeyLeftShift) &&
+         isShiftToggleEnabled()) ||
+        (IsEqualGUID(rguid, GUID_Ez75PreservedKeyCtrlSpace) &&
+         isCtrlSpaceToggleEnabled())) {
+        toggleChineseMode(pic);
+        *pfEaten = TRUE;
+        return S_OK;
+    }
     return S_OK;
 }
 
