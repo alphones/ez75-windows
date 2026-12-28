@@ -42,7 +42,9 @@ HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
                                         ITfCompositionSink *compSink,
                                         ITfComposition **ppComposition,
                                         TfGuidAtom displayAttrAtom,
-                                        const EzProcessResult &result);
+                                        const EzProcessResult &result,
+                                        RECT *outCaretRect = nullptr,
+                                        bool *outHasCaretRect = nullptr);
 
 HRESULT terminateCompositionInEditSession(TfEditCookie ec, ITfContext *pic,
                                           ITfComposition **ppComposition);

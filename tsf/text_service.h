@@ -10,10 +10,13 @@
 #include <windows.h>
 #include <msctf.h>
 
+#include "candidate_window.h"
 #include "ezengine_core.h"
 #include "key_translator.h"
+#include "lang_bar.h"
 
 #include <atomic>
+#include <memory>
 
 namespace ez75::tsf {
 
@@ -79,9 +82,16 @@ private:
     void uninitThreadMgrEventSink();
     bool initKeyEventSink();
     void uninitKeyEventSink();
+    void initLangBar();
+    void uninitLangBar();
     void initDisplayAttributeAtom();
     void updateInputModeCompartments();
     void toggleChineseMode(ITfContext *pic);
+    void setActiveContext(ITfContext *pic);
+    void ensureCandidateWindow();
+    void hideCandidateWindow();
+    void applyProcessResultAndUi(ITfContext *pic, EzProcessResult res);
+    void onCandidateClicked(size_t indexInPage);
     void clearCompositionOnContext(ITfContext *pic);
     void releaseComposition();
 
@@ -93,7 +103,11 @@ private:
     DWORD threadMgrEventSinkCookie_ = TF_INVALID_COOKIE;
 
     ITfComposition *composition_ = nullptr;
+    ITfContext *activeContext_ = nullptr;
     TfGuidAtom inputDisplayAttrAtom_ = TF_INVALID_GUIDATOM;
+
+    std::unique_ptr<CandidateWindow> candidateWindow_;
+    EzLangBarButton *langBarButton_ = nullptr;
 
     EzCoreEngine engine_;
     bool engineReady_ = false;

@@ -46,6 +46,10 @@ void setCompartmentDword(ITfThreadMgr *threadMgr, TfClientId clientId,
 EzTextService::EzTextService() { DllAddRef(); }
 
 EzTextService::~EzTextService() {
+    hideCandidateWindow();
+    candidateWindow_.reset();
+    uninitLangBar();
+    setActiveContext(nullptr);
     releaseComposition();
     DllRelease();
 }
@@ -126,6 +130,7 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
     }
 
     initDisplayAttributeAtom();
+    initLangBar();
     isChineseMode_ = true;
     shiftTap_.reset();
     updateInputModeCompartments();
@@ -133,6 +138,7 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
 }
 
 STDMETHODIMP EzTextService::Deactivate() {
+    hideCandidateWindow();
     if (composition_ != nullptr && threadMgr_ != nullptr) {
         ITfDocumentMgr *dim = nullptr;
         if (SUCCEEDED(threadMgr_->GetFocus(&dim)) && dim != nullptr) {
@@ -145,6 +151,9 @@ STDMETHODIMP EzTextService::Deactivate() {
         }
     }
     releaseComposition();
+    setActiveContext(nullptr);
+    candidateWindow_.reset();
+    uninitLangBar();
 
     if (engineReady_) {
         engine_.reset(true);
@@ -226,6 +235,113 @@ void EzTextService::uninitKeyEventSink() {
     }
 }
 
+void EzTextService::initLangBar() {
+    if (threadMgr_ == nullptr || langBarButton_ != nullptr) {
+        return;
+    }
+    ITfLangBarItemMgr *mgr = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(
+            IID_ITfLangBarItemMgr, reinterpret_cast<void **>(&mgr))) ||
+        mgr == nullptr) {
+        return;
+    }
+    auto *btn = new (std::nothrow) EzLangBarButton(
+        [this]() { return isChineseMode_; },
+        [this]() { toggleChineseMode(activeContext_); });
+    if (btn != nullptr) {
+        if (SUCCEEDED(mgr->AddItem(btn))) {
+            langBarButton_ = btn;
+        } else {
+            btn->Release();
+        }
+    }
+    mgr->Release();
+}
+
+void EzTextService::uninitLangBar() {
+    if (langBarButton_ == nullptr) {
+        return;
+    }
+    if (threadMgr_ != nullptr) {
+        ITfLangBarItemMgr *mgr = nullptr;
+        if (SUCCEEDED(threadMgr_->QueryInterface(
+                IID_ITfLangBarItemMgr, reinterpret_cast<void **>(&mgr))) &&
+            mgr != nullptr) {
+            mgr->RemoveItem(langBarButton_);
+            mgr->Release();
+        }
+    }
+    langBarButton_->Release();
+    langBarButton_ = nullptr;
+}
+
+void EzTextService::setActiveContext(ITfContext *pic) {
+    if (activeContext_ == pic) {
+        return;
+    }
+    if (activeContext_ != nullptr) {
+        activeContext_->Release();
+    }
+    activeContext_ = pic;
+    if (activeContext_ != nullptr) {
+        activeContext_->AddRef();
+    }
+}
+
+void EzTextService::ensureCandidateWindow() {
+    if (!candidateWindow_) {
+        candidateWindow_ = std::make_unique<CandidateWindow>();
+        candidateWindow_->setOnSelectCallback(
+            [this](size_t idx) { onCandidateClicked(idx); });
+    }
+    if (candidateWindow_->hwnd() == nullptr) {
+        candidateWindow_->create(g_hInst);
+    }
+}
+
+void EzTextService::hideCandidateWindow() {
+    if (candidateWindow_) {
+        candidateWindow_->hide();
+    }
+}
+
+void EzTextService::applyProcessResultAndUi(ITfContext *pic,
+                                            EzProcessResult res) {
+    if (pic == nullptr) {
+        return;
+    }
+    setActiveContext(pic);
+    requestEditSession(
+        pic, clientId_, TF_ES_READWRITE,
+        [this, pic, res = std::move(res)](TfEditCookie ec) -> HRESULT {
+            RECT caretRc{};
+            bool hasCaret = false;
+            const HRESULT hr = applyProcessResultInEditSession(
+                ec, pic, static_cast<ITfCompositionSink *>(this), &composition_,
+                inputDisplayAttrAtom_, res, &caretRc, &hasCaret);
+            if (res.ui.showCandidateWindow) {
+                ensureCandidateWindow();
+                if (!hasCaret) {
+                    caretRc = RECT{100, 100, 101, 120};
+                }
+                candidateWindow_->updateAndShow(res.ui, caretRc);
+            } else {
+                hideCandidateWindow();
+            }
+            return hr;
+        });
+}
+
+void EzTextService::onCandidateClicked(size_t indexInPage) {
+    if (!engineReady_ || activeContext_ == nullptr) {
+        return;
+    }
+    EzProcessResult res = engine_.selectCandidateAt(indexInPage);
+    if (res.uiDirty || !res.commitUtf8.empty()) {
+        applyProcessResultAndUi(activeContext_, std::move(res));
+    }
+}
+
 void EzTextService::initDisplayAttributeAtom() {
     inputDisplayAttrAtom_ = TF_INVALID_GUIDATOM;
     ITfCategoryMgr *catMgr = nullptr;
@@ -253,6 +369,7 @@ void EzTextService::updateInputModeCompartments() {
 
 void EzTextService::toggleChineseMode(ITfContext *pic) {
     isChineseMode_ = !isChineseMode_;
+    hideCandidateWindow();
     if (engineReady_) {
         engine_.reset(true);
         engine_.flushLearning();
@@ -261,6 +378,9 @@ void EzTextService::toggleChineseMode(ITfContext *pic) {
         clearCompositionOnContext(pic);
     }
     updateInputModeCompartments();
+    if (langBarButton_ != nullptr) {
+        langBarButton_->notifyUpdate();
+    }
 }
 
 void EzTextService::clearCompositionOnContext(ITfContext *pic) {
@@ -295,6 +415,7 @@ STDMETHODIMP EzTextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
 STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
                                        ITfDocumentMgr *pdimPrevFocus) {
     UNREFERENCED_PARAMETER(pdimFocus);
+    hideCandidateWindow();
     if (pdimPrevFocus != nullptr && composition_ != nullptr) {
         ITfContext *prevCtx = nullptr;
         if (SUCCEEDED(pdimPrevFocus->GetTop(&prevCtx)) && prevCtx != nullptr) {
@@ -302,6 +423,7 @@ STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
             prevCtx->Release();
         }
     }
+    setActiveContext(nullptr);
     shiftTap_.reset();
     if (engineReady_) {
         engine_.reset(true);
@@ -323,6 +445,7 @@ STDMETHODIMP EzTextService::OnPopContext(ITfContext *pic) {
 // ITfKeyEventSink
 STDMETHODIMP EzTextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
+        hideCandidateWindow();
         shiftTap_.reset();
         if (engineReady_) {
             engine_.flushLearning();
@@ -368,14 +491,9 @@ STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
     if (engine_.mode() == EzMode::ENGLISH && !isPureModifierVk(vk)) {
         EzProcessResult res = engine_.handleKeyEvent(ev);
         if (pic != nullptr &&
-            (!res.commitUtf8.empty() || composition_ != nullptr)) {
-            requestEditSession(
-                pic, clientId_, TF_ES_READWRITE,
-                [this, pic, res = std::move(res)](TfEditCookie ec) -> HRESULT {
-                    return applyProcessResultInEditSession(
-                        ec, pic, static_cast<ITfCompositionSink *>(this),
-                        &composition_, inputDisplayAttrAtom_, res);
-                });
+            (!res.commitUtf8.empty() || composition_ != nullptr ||
+             res.uiDirty)) {
+            applyProcessResultAndUi(pic, std::move(res));
         }
         *pfEaten = FALSE;
         return S_OK;
@@ -420,13 +538,7 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
     *pfEaten = res.handled ? TRUE : FALSE;
 
     if (pic != nullptr && (res.uiDirty || !res.commitUtf8.empty())) {
-        requestEditSession(
-            pic, clientId_, TF_ES_READWRITE,
-            [this, pic, res = std::move(res)](TfEditCookie ec) -> HRESULT {
-                return applyProcessResultInEditSession(
-                    ec, pic, static_cast<ITfCompositionSink *>(this),
-                    &composition_, inputDisplayAttrAtom_, res);
-            });
+        applyProcessResultAndUi(pic, std::move(res));
     }
 
     return S_OK;
@@ -477,6 +589,7 @@ STDMETHODIMP
 EzTextService::OnCompositionTerminated(TfEditCookie ecWrite,
                                        ITfComposition *pComposition) {
     UNREFERENCED_PARAMETER(ecWrite);
+    hideCandidateWindow();
     if (pComposition == composition_) {
         releaseComposition();
     }

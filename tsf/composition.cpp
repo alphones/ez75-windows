@@ -121,6 +121,65 @@ void insertDirectCommitText(TfEditCookie ec, ITfContext *pic,
     insertAtSel->Release();
 }
 
+bool queryCaretRect(TfEditCookie ec, ITfContext *pic,
+                    ITfComposition *composition, RECT &outRect) {
+    outRect = {};
+    if (pic == nullptr) {
+        return false;
+    }
+
+    ITfContextView *view = nullptr;
+    if (FAILED(pic->GetActiveView(&view)) || view == nullptr) {
+        return false;
+    }
+
+    ITfRange *range = nullptr;
+    if (composition != nullptr) {
+        composition->GetRange(&range);
+    } else {
+        TF_SELECTION sel{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(pic->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel,
+                                        &fetched)) &&
+            fetched == 1) {
+            range = sel.range;
+        }
+    }
+
+    bool ok = false;
+    if (range != nullptr) {
+        BOOL clipped = FALSE;
+        RECT rc{};
+        if (SUCCEEDED(view->GetTextExt(ec, range, &rc, &clipped)) &&
+            !(rc.left == 0 && rc.right == 0 && rc.top == 0 && rc.bottom == 0)) {
+            outRect = rc;
+            ok = true;
+        }
+        range->Release();
+    }
+
+    if (!ok) {
+        HWND hwnd = nullptr;
+        if (SUCCEEDED(view->GetWnd(&hwnd)) && hwnd != nullptr) {
+            POINT pt{};
+            if (GetCaretPos(&pt) && ClientToScreen(hwnd, &pt)) {
+                outRect = RECT{pt.x, pt.y, pt.x + 1, pt.y + 20};
+                ok = true;
+            } else {
+                RECT wr{};
+                if (GetWindowRect(hwnd, &wr)) {
+                    outRect = RECT{wr.left + 12, wr.top + 36, wr.left + 13,
+                                   wr.top + 56};
+                    ok = true;
+                }
+            }
+        }
+    }
+
+    view->Release();
+    return ok;
+}
+
 } // namespace
 
 EzEditSession::EzEditSession(std::function<HRESULT(TfEditCookie)> fn)
@@ -206,7 +265,12 @@ HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
                                         ITfCompositionSink *compSink,
                                         ITfComposition **ppComposition,
                                         TfGuidAtom displayAttrAtom,
-                                        const EzProcessResult &result) {
+                                        const EzProcessResult &result,
+                                        RECT *outCaretRect,
+                                        bool *outHasCaretRect) {
+    if (outHasCaretRect != nullptr) {
+        *outHasCaretRect = false;
+    }
     if (pic == nullptr || ppComposition == nullptr) {
         return E_INVALIDARG;
     }
@@ -248,6 +312,17 @@ HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
         }
     } else if (*ppComposition != nullptr) {
         terminateCompositionInEditSession(ec, pic, ppComposition);
+    }
+
+    if (result.ui.showCandidateWindow && outCaretRect != nullptr) {
+        RECT rc{};
+        const bool has = queryCaretRect(ec, pic, *ppComposition, rc);
+        if (has) {
+            *outCaretRect = rc;
+        }
+        if (outHasCaretRect != nullptr) {
+            *outHasCaretRect = has;
+        }
     }
 
     return S_OK;

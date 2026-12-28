@@ -95,4 +95,16 @@ if (WIN32)
     )
     add_dependencies(test_tsf_com eztsf)
     add_test(NAME test_tsf_com COMMAND test_tsf_com "$<TARGET_FILE:eztsf>")
+
+    add_executable(test_tsf_ui tests/test_tsf_ui.cpp)
+    target_link_libraries(test_tsf_ui PRIVATE eztsf_ui)
+    target_compile_options(test_tsf_ui PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>
+    )
+    add_dependencies(test_tsf_ui eztsf ez75_icon)
+    add_test(NAME test_tsf_ui COMMAND test_tsf_ui
+        "$<TARGET_FILE:eztsf>"
+        "${CMAKE_CURRENT_BINARY_DIR}/tsf/ez75.ico"
+    )
 endif()

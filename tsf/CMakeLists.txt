@@ -1,3 +1,24 @@
+set(EZ75_ICO "${CMAKE_CURRENT_BINARY_DIR}/ez75.ico")
+set(EZ75_ICO_SCRIPT "${CMAKE_SOURCE_DIR}/tools/build_ico.py")
+set(EZ75_ICON_SOURCES
+    "${CMAKE_SOURCE_DIR}/icons/hicolor/16x16/apps/fcitx-easy-large.png"
+    "${CMAKE_SOURCE_DIR}/icons/hicolor/22x22/apps/fcitx-easy-large.png"
+    "${CMAKE_SOURCE_DIR}/icons/hicolor/24x24/apps/fcitx-easy-large.png"
+    "${CMAKE_SOURCE_DIR}/icons/hicolor/48x48/apps/fcitx-easy-large.png"
+    "${CMAKE_SOURCE_DIR}/icons/hicolor/64x64/apps/fcitx-easy-large.png"
+)
+
+add_custom_command(
+    OUTPUT "${EZ75_ICO}"
+    COMMAND "${Python3_EXECUTABLE}" "${EZ75_ICO_SCRIPT}"
+            -o "${EZ75_ICO}"
+            ${EZ75_ICON_SOURCES}
+    DEPENDS "${EZ75_ICO_SCRIPT}" ${EZ75_ICON_SOURCES}
+    COMMENT "Generating multi-resolution ez75.ico"
+    VERBATIM
+)
+add_custom_target(ez75_icon ALL DEPENDS "${EZ75_ICO}")
+
 add_library(eztsf_keys STATIC
     key_translator.cpp
 )
@@ -9,6 +30,27 @@ target_link_libraries(eztsf_keys PUBLIC
     user32
 )
 
+add_library(eztsf_ui STATIC
+    window_layout.cpp
+    candidate_window.cpp
+)
+target_include_directories(eztsf_ui PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(eztsf_ui PUBLIC
+    ezcore
+    d2d1
+    dwrite
+    dwmapi
+    user32
+    gdi32
+    advapi32
+)
+target_compile_definitions(eztsf_ui PRIVATE
+    UNICODE
+    _UNICODE
+)
+
 add_library(eztsf SHARED
     guids.cpp
     dllmain.cpp
@@ -16,14 +58,18 @@ add_library(eztsf SHARED
     register.cpp
     display_attribute.cpp
     composition.cpp
+    lang_bar.cpp
     text_service.cpp
+    eztsf.rc
     eztsf.def
 )
 target_include_directories(eztsf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(eztsf PRIVATE
     eztsf_keys
+    eztsf_ui
     ezcore
     ole32
     oleaut32
@@ -37,7 +83,7 @@ target_compile_definitions(eztsf PRIVATE
     _UNICODE
 )
 
-add_dependencies(eztsf ezdict_data)
+add_dependencies(eztsf ezdict_data ez75_icon)
 add_custom_command(TARGET eztsf POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:eztsf>/data"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
