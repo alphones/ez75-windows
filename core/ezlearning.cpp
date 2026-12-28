@@ -72,6 +72,10 @@ bool isValidAtomCode(const std::string &code) {
            code[0] != '/';
 }
 
+std::filesystem::path utf8ToPath(const std::string &utf8Path) {
+    return std::filesystem::u8path(utf8Path);
+}
+
 std::vector<std::string_view> splitTabs(std::string_view line) {
     std::vector<std::string_view> parts;
     size_t start = 0;
@@ -229,11 +233,12 @@ bool EzLearningStore::load(const std::string &path) {
     dirty_ = false;
 
     std::error_code ec;
-    if (!fs::exists(path, ec)) {
+    fs::path targetPath = utf8ToPath(path);
+    if (!fs::exists(targetPath, ec)) {
         return !ec;
     }
 
-    std::ifstream in(path);
+    std::ifstream in(targetPath);
     if (!in.is_open()) {
         return false;
     }
@@ -310,7 +315,7 @@ bool EzLearningStore::save(const std::string &path) {
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path targetPath(path);
+    fs::path targetPath = utf8ToPath(path);
     if (targetPath.has_parent_path()) {
         fs::create_directories(targetPath.parent_path(), ec);
         if (ec) {
@@ -318,9 +323,9 @@ bool EzLearningStore::save(const std::string &path) {
         }
     }
 
-    std::string tmpPath = path + ".tmp";
+    fs::path tmpPath = utf8ToPath(path + ".tmp");
     {
-        std::ofstream out(tmpPath, std::ios::trunc);
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
             return false;
         }

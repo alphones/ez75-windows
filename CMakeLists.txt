@@ -15,10 +15,12 @@ else()
     add_compile_options(-Wall -Wextra)
 endif()
 
-# Cross-platform pure C++17 core (zero platform/framework dependencies)
+# Cross-platform pure C++17 core (zero UI/TSF framework dependencies)
 add_library(ezcore STATIC
     core/ezlearning.cpp
     core/ezradical.cpp
+    core/ezdict.cpp
+    core/ezengine_core.cpp
 )
 target_include_directories(ezcore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/core
@@ -26,19 +28,63 @@ target_include_directories(ezcore PUBLIC
 
 enable_testing()
 
-add_executable(test_learning tests/test_learning.cpp)
-target_link_libraries(test_learning PRIVATE ezcore)
-target_compile_options(test_learning PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+# Compile .txt.gz dictionaries into memory-mapped .ezdict binaries
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+set(EZDICT_DIR "${CMAKE_CURRENT_BINARY_DIR}/data")
+set(EZDICT_MAIN "${EZDICT_DIR}/ez75-main.ezdict")
+set(EZDICT_ZHUYIN "${EZDICT_DIR}/ez75-zhuyin.ezdict")
+set(EZDICT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezdict.py")
+
+add_custom_command(
+    OUTPUT "${EZDICT_MAIN}"
+    COMMAND "${Python3_EXECUTABLE}" "${EZDICT_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-main.txt.gz"
+            "${EZDICT_MAIN}"
+    DEPENDS "${EZDICT_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-main.txt.gz"
+    COMMENT "Compiling ez75-main.ezdict"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${EZDICT_ZHUYIN}"
+    COMMAND "${Python3_EXECUTABLE}" "${EZDICT_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-zhuyin.txt.gz"
+            "${EZDICT_ZHUYIN}"
+    DEPENDS "${EZDICT_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-zhuyin.txt.gz"
+    COMMENT "Compiling ez75-zhuyin.ezdict"
+    VERBATIM
+)
+
+add_custom_target(ezdict_data ALL DEPENDS "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
+
+macro(add_ez_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE ezcore)
+    target_compile_options(${name} PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>
+    )
+endmacro()
+
+add_ez_test(test_learning tests/test_learning.cpp)
 add_test(NAME test_learning COMMAND test_learning)
 
-add_executable(test_radical tests/test_radical.cpp)
-target_link_libraries(test_radical PRIVATE ezcore)
-target_compile_options(test_radical PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+add_ez_test(test_radical tests/test_radical.cpp)
 add_test(NAME test_radical COMMAND test_radical)
+
+add_ez_test(test_dict tests/test_dict.cpp)
+add_dependencies(test_dict ezdict_data)
+add_test(NAME test_dict COMMAND test_dict "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
+
+add_ez_test(test_engine tests/test_engine.cpp)
+add_dependencies(test_engine ezdict_data)
+add_test(NAME test_engine COMMAND test_engine "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
 
 # Reserved Windows TSF & tools targets (to be implemented per docs/ARCHITECTURE_WINDOWS.md)
 if (WIN32)
-    # add_subdirectory(tools)  # ezdict_compiler: .txt.gz -> .ezdict
     # add_subdirectory(tsf)    # eztsf.dll (TSF COM Text Service + Direct2D Candidate UI)
-    #                          # ezsettings (Settings dialog / WebView2 / WinUI / Win32)
+    #                          # ezsettings (Settings dialog / Win32)
 endif()

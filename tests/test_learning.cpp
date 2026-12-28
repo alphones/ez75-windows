@@ -1,8 +1,8 @@
 #include "ezlearning.h"
 
 #include <cassert>
-#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <unordered_set>
@@ -165,7 +165,7 @@ void testFlushThresholdAndFullPersistence() {
     namespace fs = std::filesystem;
     fs::path tmpDir = fs::temp_directory_path() / "ez75_learning_test_p2";
     fs::remove_all(tmpDir);
-    std::string path = (tmpDir / "nested" / "ez75-learning.tsv").string();
+    std::string path = (tmpDir / "nested" / "ez75-learning.tsv").u8string();
 
     EzLearningStore store;
     assert(store.load(path));
@@ -187,7 +187,7 @@ void testFlushThresholdAndFullPersistence() {
     assert(store.shouldFlush(3));
     assert(store.save(path));
     assert(!store.isDirty());
-    assert(!fs::exists(path + ".tmp"));
+    assert(!fs::exists(fs::u8path(path + ".tmp")));
 
     EzLearningStore reloaded;
     assert(reloaded.load(path));
@@ -211,20 +211,21 @@ void testLegacyPhase1FormatAndCorruptLines() {
     namespace fs = std::filesystem;
     fs::path tmpFile = fs::temp_directory_path() / "ez75_legacy_test.tsv";
     {
-        std::FILE *fp = std::fopen(tmpFile.c_str(), "w");
-        assert(fp != nullptr);
-        std::fputs("\n", fp);
-        std::fputs("bad_line_without_tabs\n", fp);
-        std::fputs("ab\t字\tnotanumber\t1\n", fp);
-        std::fputs("cd\t詞\t5\t9\n", fp); // legacy 4-col format
-        std::fputs("U\tef\t新\t2\t12\n", fp);
-        std::fputs("B\t好\t友\t3\t15\n", fp);
-        std::fputs("P\tghij\t測試\n", fp);
-        std::fclose(fp);
+        std::ofstream out(tmpFile, std::ios::binary | std::ios::trunc);
+        assert(out.is_open());
+        out << "\n"
+            << "bad_line_without_tabs\n"
+            << "ab\t字\tnotanumber\t1\n"
+            << "cd\t詞\t5\t9\n" // legacy 4-col format
+            << "U\tef\t新\t2\t12\n"
+            << "B\t好\t友\t3\t15\n"
+            << "P\tghij\t測試\n";
+        out.flush();
+        assert(out.good());
     }
 
     EzLearningStore store;
-    assert(store.load(tmpFile.string()));
+    assert(store.load(tmpFile.u8string()));
     assert(store.size() == 2);
     assert(store.bigramSize() == 1);
     assert(store.autoPhrases().size() == 1);

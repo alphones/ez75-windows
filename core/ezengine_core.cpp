@@ -1,0 +1,588 @@
+#include "ezengine_core.h"
+
+#include "ezradical.h"
+
+#include <algorithm>
+#include <unordered_set>
+
+namespace ez75 {
+
+namespace {
+
+constexpr const char *kEnglishHint =
+    "英文模式（Enter/Space 送出，Esc 取消）";
+constexpr const char *kNoMatchHint = "無符合字詞";
+constexpr size_t kMaxRecentChars = 4;
+constexpr size_t kFlushBatchSize = 20;
+
+void popLastUtf8Char(std::string &s) {
+    if (s.empty()) {
+        return;
+    }
+    size_t i = s.size();
+    do {
+        --i;
+    } while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80);
+    s.erase(i);
+}
+
+int digitToPageIndex(uint32_t cp, int numpadDigit) {
+    if (numpadDigit >= 1 && numpadDigit <= 9) {
+        return numpadDigit - 1;
+    }
+    if (numpadDigit == 0) {
+        return 9;
+    }
+    if (cp >= '1' && cp <= '9') {
+        return static_cast<int>(cp - '1');
+    }
+    if (cp == '0') {
+        return 9;
+    }
+    return -1;
+}
+
+} // namespace
+
+uint32_t normalizeApostrophe(uint32_t cp) {
+    if (cp == 0x02BC || cp == 0x2018 || cp == 0x2019) {
+        return '\'';
+    }
+    return cp;
+}
+
+bool EzCoreEngine::init(const std::string &mainDictPath,
+                        const std::string &zhuyinDictPath,
+                        const std::string &learningTsvPath) {
+    resetState();
+    clearContext();
+    charCodeCache_.clear();
+    zhuyinDict_.close();
+    zhuyinDictPath_ = zhuyinDictPath;
+    learningTsvPath_ = learningTsvPath;
+
+    if (!mainDict_.open(mainDictPath)) {
+        return false;
+    }
+
+    if (!learningTsvPath_.empty()) {
+        learningStore_.load(learningTsvPath_);
+        for (const auto &ap : learningStore_.autoPhrases()) {
+            mainDict_.insertAutoPhrase(ap.code, ap.phrase);
+        }
+    }
+
+    return true;
+}
+
+void EzCoreEngine::setConfig(const EzConfigData &cfg) {
+    config_ = cfg;
+    config_.pageSize = std::clamp(config_.pageSize, 3, 10);
+    config_.autoPhraseThreshold =
+        std::clamp(config_.autoPhraseThreshold, 2, 5);
+    if (candidates_.empty()) {
+        cursorIdx_ = 0;
+    } else if (cursorIdx_ >= candidates_.size()) {
+        cursorIdx_ = candidates_.size() - 1;
+    }
+}
+
+bool EzCoreEngine::flushLearning() {
+    if (learningTsvPath_.empty()) {
+        return true;
+    }
+    return learningStore_.save(learningTsvPath_);
+}
+
+void EzCoreEngine::clearContext() {
+    lastCommittedWord_.clear();
+    recentChars_.clear();
+}
+
+void EzCoreEngine::resetState() {
+    mode_ = EzMode::IDLE;
+    code_.clear();
+    candidates_.clear();
+    cursorIdx_ = 0;
+    noMatchHint_ = false;
+}
+
+EzProcessResult EzCoreEngine::reset(bool clearCtx) {
+    bool wasActive =
+        (mode_ != EzMode::IDLE) || !code_.empty() || !candidates_.empty() ||
+        noMatchHint_;
+    resetState();
+    if (clearCtx) {
+        clearContext();
+    }
+    return {false, {}, wasActive, uiSnapshot()};
+}
+
+size_t EzCoreEngine::currentPageItemCount() const {
+    if (candidates_.empty()) {
+        return 0;
+    }
+    const size_t pageSize = static_cast<size_t>(config_.pageSize);
+    const size_t pageStart = (cursorIdx_ / pageSize) * pageSize;
+    if (pageStart >= candidates_.size()) {
+        return 0;
+    }
+    return (std::min)(pageSize, candidates_.size() - pageStart);
+}
+
+void EzCoreEngine::ensureZhuyinLoaded() {
+    if (!zhuyinDict_.isOpen() && !zhuyinDictPath_.empty()) {
+        zhuyinDict_.open(zhuyinDictPath_);
+    }
+}
+
+void EzCoreEngine::queryCandidates() {
+    candidates_.clear();
+    cursorIdx_ = 0;
+    if (code_.empty()) {
+        return;
+    }
+
+    // Stage 1: Main dictionary exact match + runtime auto-phrase overlay
+    mainDict_.matchExact(code_, candidates_, 0, 2, true);
+
+    // Stage 2: Lazy-loaded zhuyin single-char reverse lookup for '\' prefix
+    if (code_.size() > 1 && code_[0] == '\\') {
+        ensureZhuyinLoaded();
+        if (zhuyinDict_.isOpen()) {
+            const uint32_t baseOffset = mainDict_.entryCount() + 100000u;
+            zhuyinDict_.matchExact(code_, candidates_, baseOffset, 2, false);
+        }
+    }
+
+    // Stage 3: Dynamic phrase-slicing fallback when exact lookups return empty
+    if (candidates_.empty()) {
+        size_t pos1Based = 0;
+        std::vector<std::string> prefixes =
+            phraseSlicePrefixes(code_, pos1Based);
+        if (pos1Based >= 1 && !prefixes.empty()) {
+            std::unordered_set<std::string> seenChars;
+            uint32_t sliceIdx = 0;
+            for (const auto &prefix : prefixes) {
+                std::vector<CandidateRankItem> phraseMatches;
+                mainDict_.matchExact(prefix, phraseMatches, 0, 2, true);
+                for (const auto &pm : phraseMatches) {
+                    if (utf8CharCount(pm.word) < 2) {
+                        continue;
+                    }
+                    std::string ch = utf8CharAt(pm.word, pos1Based - 1);
+                    if (ch.empty()) {
+                        continue;
+                    }
+                    if (seenChars.insert(ch).second) {
+                        candidates_.push_back({code_, std::move(ch), sliceIdx++, 2});
+                    }
+                }
+            }
+        }
+    }
+
+    // Deduplicate & 5-tier ranking
+    learningStore_.sortCandidates(code_, candidates_, config_.learningMode,
+                                  lastCommittedWord_, config_.contextRanking);
+}
+
+EzProcessResult EzCoreEngine::handleKeyEvent(const EzKeyEvent &ev) {
+    switch (mode_) {
+    case EzMode::IDLE:
+        return handleIdleKey(ev);
+    case EzMode::ENGLISH:
+        return handleEnglishKey(ev);
+    case EzMode::CODING:
+        return handleCodingKey(ev);
+    case EzMode::SHOWING:
+        return handleShowingKey(ev);
+    }
+    return {false, {}, false, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::handleIdleKey(const EzKeyEvent &ev) {
+    if (ev.ctrl || ev.alt || ev.win) {
+        return {false, {}, false, uiSnapshot()};
+    }
+
+    if (ev.special == EzKeyEvent::SpecialKey::None) {
+        const uint32_t cp = normalizeApostrophe(ev.unicode);
+        if (config_.tempEnglishMode && isTempEnglishTrigger(cp)) {
+            clearContext();
+            noMatchHint_ = false;
+            code_.assign(1, static_cast<char>(cp));
+            mode_ = EzMode::ENGLISH;
+            return {true, {}, true, uiSnapshot()};
+        }
+        if (mainDict_.isInputCode(cp)) {
+            noMatchHint_ = false;
+            candidates_.clear();
+            cursorIdx_ = 0;
+            code_.assign(1, static_cast<char>(cp));
+            mode_ = EzMode::CODING;
+            if (config_.livePreview) {
+                queryCandidates();
+            }
+            return {true, {}, true, uiSnapshot()};
+        }
+    }
+
+    clearContext();
+    return {false, {}, false, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::handleEnglishKey(const EzKeyEvent &ev) {
+    if (ev.ctrl || ev.alt || ev.win) {
+        std::string commit = std::move(code_);
+        resetState();
+        return {false, std::move(commit), true, uiSnapshot()};
+    }
+
+    switch (ev.special) {
+    case EzKeyEvent::SpecialKey::Escape:
+        resetState();
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::BackSpace:
+        popLastUtf8Char(code_);
+        if (code_.empty()) {
+            resetState();
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Enter: {
+        std::string commit = std::move(code_);
+        resetState();
+        return {true, std::move(commit), true, uiSnapshot()};
+    }
+    case EzKeyEvent::SpecialKey::Space: {
+        std::string commit = std::move(code_);
+        commit.push_back(' ');
+        resetState();
+        return {true, std::move(commit), true, uiSnapshot()};
+    }
+    case EzKeyEvent::SpecialKey::None: {
+        const uint32_t cp = normalizeApostrophe(ev.unicode);
+        if (isTempEnglishChar(cp)) {
+            code_.push_back(static_cast<char>(cp));
+            return {true, {}, true, uiSnapshot()};
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
+    std::string commit = std::move(code_);
+    resetState();
+    return {false, std::move(commit), true, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::handleCodingKey(const EzKeyEvent &ev) {
+    if (ev.ctrl || ev.alt || ev.win) {
+        return {false, {}, false, uiSnapshot()};
+    }
+
+    switch (ev.special) {
+    case EzKeyEvent::SpecialKey::Escape:
+        clearContext();
+        resetState();
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::BackSpace:
+        noMatchHint_ = false;
+        popLastUtf8Char(code_);
+        if (code_.empty()) {
+            resetState();
+        } else if (config_.livePreview) {
+            queryCandidates();
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Enter: {
+        std::string commit = std::move(code_);
+        clearContext();
+        resetState();
+        return {true, std::move(commit), true, uiSnapshot()};
+    }
+    case EzKeyEvent::SpecialKey::Space:
+        noMatchHint_ = false;
+        queryCandidates();
+        if (!candidates_.empty()) {
+            mode_ = EzMode::SHOWING;
+            cursorIdx_ = 0;
+        } else if (config_.showNoMatchHint) {
+            noMatchHint_ = true;
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::None: {
+        const uint32_t cp = normalizeApostrophe(ev.unicode);
+        if (mainDict_.isInputCode(cp)) {
+            noMatchHint_ = false;
+            code_.push_back(static_cast<char>(cp));
+            if (config_.livePreview) {
+                queryCandidates();
+            }
+            return {true, {}, true, uiSnapshot()};
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
+    return {false, {}, false, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::handleShowingKey(const EzKeyEvent &ev) {
+    const uint32_t cp =
+        (ev.special == EzKeyEvent::SpecialKey::None)
+            ? normalizeApostrophe(ev.unicode)
+            : 0;
+
+    // Alt + 1..9/0 (or Alt + Numpad) quick selection without Ctrl/Win
+    if (ev.alt && !ev.ctrl && !ev.win) {
+        const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+        if (selIdx >= 0 &&
+            static_cast<size_t>(selIdx) < currentPageItemCount()) {
+            return selectCandidateAt(static_cast<size_t>(selIdx));
+        }
+        return {false, {}, false, uiSnapshot()};
+    }
+
+    if (ev.ctrl || ev.alt || ev.win) {
+        return {false, {}, false, uiSnapshot()};
+    }
+
+    // Unmodified digit selection within current page
+    const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+    if (selIdx >= 0 && static_cast<size_t>(selIdx) < currentPageItemCount()) {
+        return selectCandidateAt(static_cast<size_t>(selIdx));
+    }
+
+    const size_t total = candidates_.size();
+    const size_t pageSize = static_cast<size_t>(config_.pageSize);
+    const size_t totalPages =
+        total == 0 ? 1 : (total + pageSize - 1) / pageSize;
+    const size_t curPage = total == 0 ? 0 : (cursorIdx_ / pageSize);
+
+    switch (ev.special) {
+    case EzKeyEvent::SpecialKey::Right:
+    case EzKeyEvent::SpecialKey::Down:
+        if (total > 0) {
+            cursorIdx_ = (cursorIdx_ + 1) % total;
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Left:
+    case EzKeyEvent::SpecialKey::Up:
+        if (total > 0) {
+            cursorIdx_ = (cursorIdx_ == 0) ? (total - 1) : (cursorIdx_ - 1);
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Tab:
+        if (total > 0) {
+            if (ev.shift) {
+                cursorIdx_ = (cursorIdx_ == 0) ? (total - 1) : (cursorIdx_ - 1);
+            } else {
+                cursorIdx_ = (cursorIdx_ + 1) % total;
+            }
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::PageDown:
+    case EzKeyEvent::SpecialKey::Space:
+        if (total > 0) {
+            const size_t nextPage = (curPage + 1) % totalPages;
+            cursorIdx_ = nextPage * pageSize;
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::PageUp:
+        if (total > 0) {
+            const size_t prevPage =
+                (curPage == 0) ? (totalPages - 1) : (curPage - 1);
+            cursorIdx_ = prevPage * pageSize;
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Enter:
+        if (total > 0) {
+            return commitCandidateAtGlobalIndex(cursorIdx_);
+        }
+        resetState();
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::BackSpace:
+        mode_ = EzMode::CODING;
+        noMatchHint_ = false;
+        if (!config_.livePreview) {
+            candidates_.clear();
+            cursorIdx_ = 0;
+        }
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::Escape:
+        clearContext();
+        resetState();
+        return {true, {}, true, uiSnapshot()};
+    case EzKeyEvent::SpecialKey::None:
+        if (mainDict_.isInputCode(cp)) {
+            std::string commit;
+            if (config_.commitOnNextCode && cursorIdx_ < candidates_.size()) {
+                const CandidateRankItem chosen = candidates_[cursorIdx_];
+                commit = chosen.word;
+                onCandidateCommitted(code_, commit);
+            } else {
+                commit = code_;
+                clearContext();
+            }
+            resetState();
+            code_.assign(1, static_cast<char>(cp));
+            mode_ = EzMode::CODING;
+            if (config_.livePreview) {
+                queryCandidates();
+            }
+            return {true, std::move(commit), true, uiSnapshot()};
+        }
+        break;
+    default:
+        break;
+    }
+
+    return {false, {}, false, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::selectCandidateAt(size_t indexInPage) {
+    if (mode_ != EzMode::SHOWING || candidates_.empty()) {
+        return {false, {}, false, uiSnapshot()};
+    }
+    const size_t pageSize = static_cast<size_t>(config_.pageSize);
+    const size_t pageStart = (cursorIdx_ / pageSize) * pageSize;
+    const size_t globalIdx = pageStart + indexInPage;
+    if (indexInPage >= pageSize || globalIdx >= candidates_.size()) {
+        return {false, {}, false, uiSnapshot()};
+    }
+    return commitCandidateAtGlobalIndex(globalIdx);
+}
+
+EzProcessResult EzCoreEngine::commitCandidateAtGlobalIndex(size_t globalIndex) {
+    if (globalIndex >= candidates_.size()) {
+        return {false, {}, false, uiSnapshot()};
+    }
+    const std::string chosenWord = candidates_[globalIndex].word;
+    const std::string committedCode = code_;
+    onCandidateCommitted(committedCode, chosenWord);
+    resetState();
+    return {true, chosenWord, true, uiSnapshot()};
+}
+
+void EzCoreEngine::onCandidateCommitted(const std::string &committedCode,
+                                        const std::string &word) {
+    if (isPureCJK(word)) {
+        if (utf8CharCount(word) == 1 && !committedCode.empty() &&
+            committedCode.size() <= 2 && committedCode[0] != '\\' &&
+            committedCode[0] != '/') {
+            recentChars_.push_back({committedCode, word});
+            if (recentChars_.size() > kMaxRecentChars) {
+                recentChars_.erase(recentChars_.begin());
+            }
+        } else {
+            recentChars_.clear();
+        }
+
+        if (config_.learningMode != LearningOrder::Off) {
+            learningStore_.recordSelection(committedCode, word);
+        }
+        if (config_.contextRanking && !lastCommittedWord_.empty()) {
+            learningStore_.recordContext(lastCommittedWord_, word);
+        }
+        if (config_.autoPhrase && recentChars_.size() >= 2) {
+            auto promoted = learningStore_.observeConsecutiveAtoms(
+                recentChars_, config_.autoPhraseThreshold,
+                [this](const std::string &c, const std::string &p) {
+                    return mainDict_.hasExactEntry(c, p);
+                });
+            for (const auto &ap : promoted) {
+                mainDict_.insertAutoPhrase(ap.code, ap.phrase);
+            }
+        }
+        lastCommittedWord_ = word;
+    } else {
+        if (config_.learningMode != LearningOrder::Off) {
+            learningStore_.recordSelection(committedCode, word);
+        }
+        clearContext();
+    }
+
+    if (!learningTsvPath_.empty() &&
+        learningStore_.shouldFlush(kFlushBatchSize)) {
+        learningStore_.save(learningTsvPath_);
+    }
+}
+
+std::string
+EzCoreEngine::lookupCharCodeCached(const std::string &singleChar) const {
+    auto it = charCodeCache_.find(singleChar);
+    if (it != charCodeCache_.end()) {
+        return it->second;
+    }
+    std::string code = mainDict_.lookupCharCode(singleChar);
+    charCodeCache_.emplace(singleChar, code);
+    return code;
+}
+
+std::string EzCoreEngine::buildAuxDown() const {
+    if (mode_ == EzMode::ENGLISH) {
+        return kEnglishHint;
+    }
+    if (mode_ == EzMode::CODING && noMatchHint_) {
+        return kNoMatchHint;
+    }
+    if (mode_ == EzMode::SHOWING && !candidates_.empty() &&
+        cursorIdx_ < candidates_.size()) {
+        const bool isReverse = (code_.size() > 1 && code_[0] == '\\');
+        const bool shouldShow =
+            (config_.radicalHintMode == RadicalHintMode::Always) ||
+            (config_.radicalHintMode == RadicalHintMode::ReverseLookup &&
+             isReverse);
+        if (shouldShow) {
+            return formatRadicalHint(
+                candidates_[cursorIdx_].word,
+                [this](const std::string &singleChar) {
+                    return lookupCharCodeCached(singleChar);
+                });
+        }
+    }
+    return {};
+}
+
+EzUiSnapshot EzCoreEngine::uiSnapshot() const {
+    EzUiSnapshot snap;
+    snap.mode = mode_;
+
+    if (mode_ == EzMode::ENGLISH) {
+        snap.preeditUtf8 = code_;
+    } else if (mode_ == EzMode::CODING || mode_ == EzMode::SHOWING) {
+        if (code_.size() > 1 && code_[0] == '\\') {
+            snap.preeditUtf8 = codeToZhuyin(code_);
+        } else {
+            snap.preeditUtf8 = codeToRadicals(code_);
+        }
+    }
+
+    snap.auxDownUtf8 = buildAuxDown();
+
+    if (!candidates_.empty() &&
+        (mode_ == EzMode::SHOWING ||
+         (mode_ == EzMode::CODING && config_.livePreview))) {
+        const size_t pageSize = static_cast<size_t>(config_.pageSize);
+        snap.totalPages = (candidates_.size() + pageSize - 1) / pageSize;
+        snap.currentPage = cursorIdx_ / pageSize;
+        snap.cursorInPage = cursorIdx_ % pageSize;
+        const size_t pageStart = snap.currentPage * pageSize;
+        const size_t pageEnd =
+            (std::min)(candidates_.size(), pageStart + pageSize);
+        snap.pageItems.reserve(pageEnd - pageStart);
+        for (size_t i = pageStart; i < pageEnd; ++i) {
+            snap.pageItems.push_back({candidates_[i].word, {}});
+        }
+    }
+
+    snap.showCandidateWindow =
+        !snap.pageItems.empty() || !snap.auxDownUtf8.empty();
+    return snap;
+}
+
+} // namespace ez75
