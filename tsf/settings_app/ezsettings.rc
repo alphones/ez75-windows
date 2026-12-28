@@ -1,0 +1,3 @@
+#include "../resource.h"
+
+IDI_EZ75_ICON ICON "ez75.ico"

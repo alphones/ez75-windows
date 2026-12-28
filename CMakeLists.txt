@@ -107,4 +107,13 @@ if (WIN32)
         "$<TARGET_FILE:eztsf>"
         "${CMAKE_CURRENT_BINARY_DIR}/tsf/ez75.ico"
     )
+
+    add_executable(test_settings_sync tests/test_settings_sync.cpp)
+    target_link_libraries(test_settings_sync PRIVATE eztsf_storage ezcore)
+    target_compile_options(test_settings_sync PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>
+    )
+    add_dependencies(test_settings_sync ezsettings)
+    add_test(NAME test_settings_sync COMMAND test_settings_sync "$<TARGET_FILE:ezsettings>")
 endif()

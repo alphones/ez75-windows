@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -88,6 +89,8 @@ public:
     const EzConfigData &config() const { return config_; }
 
     bool flushLearning();
+    void setCustomFlushCallback(std::function<bool(EzLearningStore &)> fn);
+    void syncAutoPhrasesToDict();
     bool isZhuyinLoaded() const { return zhuyinDict_.isOpen(); }
 
     EzLearningStore &learningStore() { return learningStore_; }
@@ -134,6 +137,7 @@ private:
     std::string lastCommittedWord_;
     std::vector<CommittedAtom> recentChars_;
     mutable std::unordered_map<std::string, std::string> charCodeCache_;
+    std::function<bool(EzLearningStore &)> customFlushFn_;
 };
 
 } // namespace ez75

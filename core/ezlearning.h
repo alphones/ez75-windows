@@ -49,6 +49,12 @@ public:
 
     bool load(const std::string &path);
     bool save(const std::string &path);
+    bool writeTsvFile(const std::string &tempPath);
+    void mergeFrom(const EzLearningStore &other);
+    void markClean() {
+        dirty_ = false;
+        pendingWrites_ = 0;
+    }
 
     void recordSelection(const std::string &code, const std::string &word);
     void recordContext(const std::string &prevWord, const std::string &curWord);

@@ -11,12 +11,14 @@
 #include <msctf.h>
 
 #include "candidate_window.h"
+#include "config_store.h"
 #include "ezengine_core.h"
 #include "key_translator.h"
 #include "lang_bar.h"
 
 #include <atomic>
 #include <memory>
+#include <string>
 
 namespace ez75::tsf {
 
@@ -87,6 +89,10 @@ private:
     void initDisplayAttributeAtom();
     void updateInputModeCompartments();
     void toggleChineseMode(ITfContext *pic);
+    void openSettingsApp();
+    void maybeReloadSettings();
+    bool isShiftToggleEnabled() const;
+    bool isCtrlSpaceToggleEnabled() const;
     void setActiveContext(ITfContext *pic);
     void ensureCandidateWindow();
     void hideCandidateWindow();
@@ -113,6 +119,12 @@ private:
     bool engineReady_ = false;
     bool isChineseMode_ = true;
     ShiftTapDetector shiftTap_;
+
+    EzWindowsSettings settings_;
+    std::string settingsPath_;
+    FILETIME settingsMtime_{};
+    std::string learningPath_;
+    FILETIME learningMtime_{};
 };
 
 } // namespace ez75::tsf

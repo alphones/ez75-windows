@@ -301,11 +301,7 @@ bool EzLearningStore::load(const std::string &path) {
     return true;
 }
 
-bool EzLearningStore::save(const std::string &path) {
-    if (!dirty_) {
-        return true;
-    }
-
+bool EzLearningStore::writeTsvFile(const std::string &tempPath) {
     if (totalUnigrams_ > kMaxUnigrams) {
         pruneNested(stats_, totalUnigrams_, kMaxUnigrams);
     }
@@ -315,52 +311,111 @@ bool EzLearningStore::save(const std::string &path) {
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path targetPath = utf8ToPath(path);
-    if (targetPath.has_parent_path()) {
-        fs::create_directories(targetPath.parent_path(), ec);
+    fs::path tmpPath = utf8ToPath(tempPath);
+    if (tmpPath.has_parent_path()) {
+        fs::create_directories(tmpPath.parent_path(), ec);
         if (ec) {
             return false;
         }
     }
 
-    fs::path tmpPath = utf8ToPath(path + ".tmp");
-    {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        for (const auto &[code, bucket] : stats_) {
-            for (const auto &[word, s] : bucket) {
-                out << "U\t" << code << '\t' << word << '\t' << s.count << '\t'
-                    << s.lastUsedSeq << '\n';
-            }
-        }
-        for (const auto &[prev, bucket] : bigrams_) {
-            for (const auto &[cur, s] : bucket) {
-                out << "B\t" << prev << '\t' << cur << '\t' << s.count << '\t'
-                    << s.lastUsedSeq << '\n';
-            }
-        }
-        for (const auto &ap : autoPhrases_) {
-            out << "P\t" << ap.code << '\t' << ap.phrase << '\n';
-        }
-        out.flush();
-        if (!out.good()) {
-            out.close();
-            fs::remove(tmpPath, ec);
-            return false;
+    std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    for (const auto &[code, bucket] : stats_) {
+        for (const auto &[word, s] : bucket) {
+            out << "U\t" << code << '\t' << word << '\t' << s.count << '\t'
+                << s.lastUsedSeq << '\n';
         }
     }
+    for (const auto &[prev, bucket] : bigrams_) {
+        for (const auto &[cur, s] : bucket) {
+            out << "B\t" << prev << '\t' << cur << '\t' << s.count << '\t'
+                << s.lastUsedSeq << '\n';
+        }
+    }
+    for (const auto &ap : autoPhrases_) {
+        out << "P\t" << ap.code << '\t' << ap.phrase << '\n';
+    }
+    out.flush();
+    if (!out.good()) {
+        out.close();
+        fs::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
+}
 
+bool EzLearningStore::save(const std::string &path) {
+    if (!dirty_) {
+        return true;
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string tmpStr = path + ".tmp";
+    if (!writeTsvFile(tmpStr)) {
+        return false;
+    }
+
+    fs::path tmpPath = utf8ToPath(tmpStr);
+    fs::path targetPath = utf8ToPath(path);
     fs::rename(tmpPath, targetPath, ec);
     if (ec) {
         fs::remove(tmpPath, ec);
         return false;
     }
 
-    dirty_ = false;
-    pendingWrites_ = 0;
+    markClean();
     return true;
+}
+
+void EzLearningStore::mergeFrom(const EzLearningStore &other) {
+    auto mergeNested = [this](NestedMap &dst, size_t &dstTotal,
+                              const NestedMap &src) {
+        for (const auto &[outer, bucket] : src) {
+            auto &dstBucket = dst[outer];
+            for (const auto &[inner, s] : bucket) {
+                auto [it, inserted] = dstBucket.emplace(inner, s);
+                if (inserted) {
+                    ++dstTotal;
+                } else {
+                    if (s.count > it->second.count) {
+                        it->second.count = s.count;
+                    }
+                    if (s.lastUsedSeq > it->second.lastUsedSeq) {
+                        it->second.lastUsedSeq = s.lastUsedSeq;
+                    }
+                }
+                if (s.lastUsedSeq > seqCounter_) {
+                    seqCounter_ = s.lastUsedSeq;
+                }
+            }
+        }
+    };
+
+    mergeNested(stats_, totalUnigrams_, other.stats_);
+    mergeNested(bigrams_, totalBigrams_, other.bigrams_);
+
+    for (const auto &ap : other.autoPhrases_) {
+        std::string key = makeKey(ap.code, ap.phrase);
+        if (autoPhraseSet_.insert(std::move(key)).second) {
+            autoPhrases_.push_back(ap);
+        }
+    }
+
+    if (other.seqCounter_ > seqCounter_) {
+        seqCounter_ = other.seqCounter_;
+    }
+
+    if (totalUnigrams_ > kMaxUnigrams) {
+        pruneNested(stats_, totalUnigrams_, kMaxUnigrams);
+    }
+    if (totalBigrams_ > kMaxBigrams) {
+        pruneNested(bigrams_, totalBigrams_, kMaxBigrams);
+    }
+    dirty_ = true;
 }
 
 void EzLearningStore::recordSelection(const std::string &code,

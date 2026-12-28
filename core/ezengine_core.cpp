@@ -67,12 +67,21 @@ bool EzCoreEngine::init(const std::string &mainDictPath,
 
     if (!learningTsvPath_.empty()) {
         learningStore_.load(learningTsvPath_);
-        for (const auto &ap : learningStore_.autoPhrases()) {
-            mainDict_.insertAutoPhrase(ap.code, ap.phrase);
-        }
+        syncAutoPhrasesToDict();
     }
 
     return true;
+}
+
+void EzCoreEngine::syncAutoPhrasesToDict() {
+    for (const auto &ap : learningStore_.autoPhrases()) {
+        mainDict_.insertAutoPhrase(ap.code, ap.phrase);
+    }
+}
+
+void EzCoreEngine::setCustomFlushCallback(
+    std::function<bool(EzLearningStore &)> fn) {
+    customFlushFn_ = std::move(fn);
 }
 
 void EzCoreEngine::setConfig(const EzConfigData &cfg) {
@@ -88,6 +97,9 @@ void EzCoreEngine::setConfig(const EzConfigData &cfg) {
 }
 
 bool EzCoreEngine::flushLearning() {
+    if (customFlushFn_) {
+        return customFlushFn_(learningStore_);
+    }
     if (learningTsvPath_.empty()) {
         return true;
     }
@@ -592,9 +604,9 @@ void EzCoreEngine::onCandidateCommitted(const std::string &committedCode,
         clearContext();
     }
 
-    if (!learningTsvPath_.empty() &&
+    if ((customFlushFn_ || !learningTsvPath_.empty()) &&
         learningStore_.shouldFlush(kFlushBatchSize)) {
-        learningStore_.save(learningTsvPath_);
+        flushLearning();
     }
 }
 

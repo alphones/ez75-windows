@@ -4,6 +4,7 @@
 #include "display_attribute.h"
 #include "dllmain.h"
 #include "guids.h"
+#include "learning_sync.h"
 #include "utf_util.h"
 
 #include <new>
@@ -110,12 +111,32 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
     clientId_ = tid;
     activateFlags_ = dwFlags;
 
+    settingsPath_ = resolveSettingsPath();
+    learningPath_ = resolveLearningPath();
+    settings_ = EzWindowsSettings{};
+    settingsMtime_ = {};
+    learningMtime_ = {};
+    if (!settingsPath_.empty()) {
+        loadSettings(settingsPath_, settings_, &settingsMtime_);
+    }
+
     const std::string dictDir = resolveDictDir(g_hInst);
     if (!dictDir.empty()) {
         const std::string mainDict = dictDir + "\\ez75-main.ezdict";
         const std::string zhuyinDict = dictDir + "\\ez75-zhuyin.ezdict";
-        const std::string learningPath = resolveLearningPath();
-        engineReady_ = engine_.init(mainDict, zhuyinDict, learningPath);
+        engineReady_ = engine_.init(mainDict, zhuyinDict, "");
+        if (engineReady_) {
+            engine_.setConfig(settings_.core);
+            if (!learningPath_.empty()) {
+                syncLoadLearning(learningPath_, engine_.learningStore(),
+                                 learningMtime_);
+                engine_.syncAutoPhrasesToDict();
+                engine_.setCustomFlushCallback([this](EzLearningStore &store) {
+                    return syncSaveLearning(learningPath_, store,
+                                            learningMtime_);
+                });
+            }
+        }
     } else {
         engineReady_ = false;
     }
@@ -247,7 +268,8 @@ void EzTextService::initLangBar() {
     }
     auto *btn = new (std::nothrow) EzLangBarButton(
         [this]() { return isChineseMode_; },
-        [this]() { toggleChineseMode(activeContext_); });
+        [this]() { toggleChineseMode(activeContext_); },
+        [this]() { openSettingsApp(); });
     if (btn != nullptr) {
         if (SUCCEEDED(mgr->AddItem(btn))) {
             langBarButton_ = btn;
@@ -367,6 +389,41 @@ void EzTextService::updateInputModeCompartments() {
                         conversion);
 }
 
+void EzTextService::openSettingsApp() {
+    const std::wstring exePath = resolveSettingsExePath(g_hInst);
+    if (exePath.empty()) {
+        return;
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring cmdLine = L"\"" + exePath + L"\"";
+    if (CreateProcessW(exePath.c_str(), cmdLine.data(), nullptr, nullptr, FALSE,
+                       0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+void EzTextService::maybeReloadSettings() {
+    if (!engineReady_ || settingsPath_.empty()) {
+        return;
+    }
+    if (reloadSettingsIfChanged(settingsPath_, settingsMtime_, settings_)) {
+        engine_.setConfig(settings_.core);
+    }
+}
+
+bool EzTextService::isShiftToggleEnabled() const {
+    return settings_.toggleKey == ToggleKeyMode::Both ||
+           settings_.toggleKey == ToggleKeyMode::Shift;
+}
+
+bool EzTextService::isCtrlSpaceToggleEnabled() const {
+    return settings_.toggleKey == ToggleKeyMode::Both ||
+           settings_.toggleKey == ToggleKeyMode::CtrlSpace;
+}
+
 void EzTextService::toggleChineseMode(ITfContext *pic) {
     isChineseMode_ = !isChineseMode_;
     hideCandidateWindow();
@@ -429,6 +486,7 @@ STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
         engine_.reset(true);
         engine_.flushLearning();
     }
+    maybeReloadSettings();
     return S_OK;
 }
 
@@ -472,13 +530,17 @@ STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
     const EzKeyEvent ev =
         translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
 
-    if (isCtrlSpaceToggle(vk, ev)) {
+    if (isCtrlSpaceToggleEnabled() && isCtrlSpaceToggle(vk, ev)) {
         *pfEaten = TRUE;
         return S_OK;
     }
 
     if (!isChineseMode_ || !engineReady_) {
         return S_OK;
+    }
+
+    if (engine_.mode() == EzMode::IDLE) {
+        maybeReloadSettings();
     }
 
     if (engine_.willHandleKeyEvent(ev)) {
@@ -524,7 +586,7 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
     const EzKeyEvent ev =
         translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
 
-    if (isCtrlSpaceToggle(vk, ev)) {
+    if (isCtrlSpaceToggleEnabled() && isCtrlSpaceToggle(vk, ev)) {
         toggleChineseMode(pic);
         *pfEaten = TRUE;
         return S_OK;
@@ -554,7 +616,8 @@ STDMETHODIMP EzTextService::OnTestKeyUp(ITfContext *pic, WPARAM wParam,
 
     const UINT vk = static_cast<UINT>(wParam);
     if (shiftTap_.onKeyUp(vk)) {
-        if (!engineReady_ || engine_.mode() == EzMode::IDLE) {
+        if (isShiftToggleEnabled() &&
+            (!engineReady_ || engine_.mode() == EzMode::IDLE)) {
             toggleChineseMode(pic);
         }
     }

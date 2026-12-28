@@ -30,6 +30,24 @@ target_link_libraries(eztsf_keys PUBLIC
     user32
 )
 
+add_library(eztsf_storage STATIC
+    config_store.cpp
+    learning_sync.cpp
+)
+target_include_directories(eztsf_storage PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(eztsf_storage PUBLIC
+    ezcore
+    advapi32
+    shell32
+    ole32
+)
+target_compile_definitions(eztsf_storage PRIVATE
+    UNICODE
+    _UNICODE
+)
+
 add_library(eztsf_ui STATIC
     window_layout.cpp
     candidate_window.cpp
@@ -69,6 +87,7 @@ target_include_directories(eztsf PRIVATE
 )
 target_link_libraries(eztsf PRIVATE
     eztsf_keys
+    eztsf_storage
     eztsf_ui
     ezcore
     ole32
@@ -94,3 +113,28 @@ add_custom_command(TARGET eztsf POST_BUILD
             "$<TARGET_FILE_DIR:eztsf>/data/ez75-zhuyin.ezdict"
     COMMENT "Copying compiled .ezdict files next to eztsf.dll"
 )
+
+add_executable(ezsettings WIN32
+    settings_app/ezsettings.cpp
+    settings_app/ezsettings.rc
+)
+target_include_directories(ezsettings PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(ezsettings PRIVATE
+    eztsf_storage
+    ezcore
+    comctl32
+    comdlg32
+    gdi32
+    user32
+    shell32
+    advapi32
+    ole32
+)
+target_compile_definitions(ezsettings PRIVATE
+    UNICODE
+    _UNICODE
+)
+add_dependencies(ezsettings ez75_icon)

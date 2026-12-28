@@ -19,7 +19,8 @@ namespace ez75::tsf {
 class EzLangBarButton final : public ITfLangBarItemButton, public ITfSource {
 public:
     EzLangBarButton(std::function<bool()> isChineseFn,
-                    std::function<void()> onToggleFn);
+                    std::function<void()> onToggleFn,
+                    std::function<void()> onOpenSettingsFn = {});
     ~EzLangBarButton();
 
     EzLangBarButton(const EzLangBarButton &) = delete;
@@ -55,6 +56,7 @@ private:
     std::atomic<LONG> refCount_{1};
     std::function<bool()> isChineseFn_;
     std::function<void()> onToggleFn_;
+    std::function<void()> onOpenSettingsFn_;
     ITfLangBarItemSink *sink_ = nullptr;
 };
 

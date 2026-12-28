@@ -135,16 +135,86 @@ inline std::string resolveDictDir(HMODULE hMod) {
     return {};
 }
 
-inline std::string resolveLearningPath() {
+inline bool isAppContainerProcess() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    DWORD isAppContainer = 0;
+    DWORD len = 0;
+    const BOOL ok = GetTokenInformation(
+        token, static_cast<TOKEN_INFORMATION_CLASS>(29 /* TokenIsAppContainer */),
+        &isAppContainer, sizeof(isAppContainer), &len);
+    CloseHandle(token);
+    return ok && isAppContainer != 0;
+}
+
+inline std::string resolveUserDataDir() {
+    // Prefer %USERPROFILE%\AppData\Local\Ez75 so AppContainer/UWP processes can
+    // share the same directory as desktop processes once ACL is granted.
+    const std::wstring profile = getEnvVarW(L"USERPROFILE");
+    if (!profile.empty()) {
+        const std::wstring sharedDir = profile + L"\\AppData\\Local\\Ez75";
+        if (!isAppContainerProcess() ||
+            GetFileAttributesW(sharedDir.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return wideToUtf8(sharedDir);
+        }
+    }
+
     PWSTR localAppData = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr,
                                        &localAppData)) &&
         localAppData != nullptr) {
-        std::wstring path = localAppData;
+        std::wstring dir = localAppData;
         CoTaskMemFree(localAppData);
-        path += L"\\Ez75\\ez75-learning.tsv";
-        return wideToUtf8(path);
+        dir += L"\\Ez75";
+        return wideToUtf8(dir);
     }
+    return {};
+}
+
+inline std::string resolveLearningPath() {
+    const std::string dir = resolveUserDataDir();
+    return dir.empty() ? std::string{} : (dir + "\\ez75-learning.tsv");
+}
+
+inline std::string resolveSettingsPath() {
+    const std::string dir = resolveUserDataDir();
+    return dir.empty() ? std::string{} : (dir + "\\settings.json");
+}
+
+inline std::wstring resolveSettingsExePath(HMODULE hMod) {
+    const std::wstring dllDir = getParentDir(getModuleFilePath(hMod));
+    if (!dllDir.empty()) {
+        const std::wstring c1 = dllDir + L"\\ezsettings.exe";
+        if (fileExistsW(c1)) {
+            return c1;
+        }
+        const std::wstring parent = getParentDir(dllDir);
+        if (!parent.empty()) {
+            const std::wstring c2 = parent + L"\\ezsettings.exe";
+            if (fileExistsW(c2)) {
+                return c2;
+            }
+        }
+    }
+
+    const std::wstring pf64 = getEnvVarW(L"ProgramW6432");
+    if (!pf64.empty()) {
+        const std::wstring c3 = pf64 + L"\\Ez75\\ezsettings.exe";
+        if (fileExistsW(c3)) {
+            return c3;
+        }
+    }
+
+    const std::wstring pf = getEnvVarW(L"ProgramFiles");
+    if (!pf.empty()) {
+        const std::wstring c4 = pf + L"\\Ez75\\ezsettings.exe";
+        if (fileExistsW(c4)) {
+            return c4;
+        }
+    }
+
     return {};
 }
 

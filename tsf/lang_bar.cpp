@@ -14,13 +14,16 @@ namespace ez75::tsf {
 namespace {
 constexpr DWORD kLangBarSinkCookie = 1;
 constexpr UINT kMenuIdToggleMode = 1;
+constexpr UINT kMenuIdOpenSettings = 2;
 constexpr wchar_t kServiceDesc[] = L"輕鬆輸入法2027";
 } // namespace
 
 EzLangBarButton::EzLangBarButton(std::function<bool()> isChineseFn,
-                                 std::function<void()> onToggleFn)
+                                 std::function<void()> onToggleFn,
+                                 std::function<void()> onOpenSettingsFn)
     : isChineseFn_(std::move(isChineseFn)),
-      onToggleFn_(std::move(onToggleFn)) {
+      onToggleFn_(std::move(onToggleFn)),
+      onOpenSettingsFn_(std::move(onOpenSettingsFn)) {
     DllAddRef();
 }
 
@@ -121,14 +124,25 @@ STDMETHODIMP EzLangBarButton::InitMenu(ITfMenu *pMenu) {
     if (pMenu == nullptr) {
         return E_INVALIDARG;
     }
-    const wchar_t label[] = L"切換中／英模式";
-    return pMenu->AddMenuItem(kMenuIdToggleMode, 0, nullptr, nullptr, label,
-                              static_cast<ULONG>(wcslen(label)), nullptr);
+    const wchar_t toggleLabel[] = L"切換中／英模式";
+    HRESULT hr = pMenu->AddMenuItem(kMenuIdToggleMode, 0, nullptr, nullptr,
+                                    toggleLabel,
+                                    static_cast<ULONG>(wcslen(toggleLabel)),
+                                    nullptr);
+    if (SUCCEEDED(hr) && onOpenSettingsFn_) {
+        const wchar_t settingsLabel[] = L"設定...";
+        pMenu->AddMenuItem(kMenuIdOpenSettings, 0, nullptr, nullptr,
+                           settingsLabel,
+                           static_cast<ULONG>(wcslen(settingsLabel)), nullptr);
+    }
+    return hr;
 }
 
 STDMETHODIMP EzLangBarButton::OnMenuSelect(UINT wID) {
     if (wID == kMenuIdToggleMode && onToggleFn_) {
         onToggleFn_();
+    } else if (wID == kMenuIdOpenSettings && onOpenSettingsFn_) {
+        onOpenSettingsFn_();
     }
     return S_OK;
 }

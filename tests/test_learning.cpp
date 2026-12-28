@@ -319,6 +319,37 @@ void testPruningCap() {
     assert(store.lookup("k", "f").has_value());  // most recent kept
 }
 
+void testMergeFrom() {
+    EzLearningStore a;
+    a.recordSelection("ab", "甲"); // count=1, seq=1
+    a.recordSelection("ab", "甲"); // count=2, seq=2
+    a.recordContext("人", "工");
+
+    EzLearningStore b;
+    b.recordSelection("ab", "甲"); // count=1, seq=1 (older/lower than a)
+    b.recordSelection("cd", "乙"); // count=1, seq=2 (unique to b)
+    b.recordContext("人", "才");   // unique to b
+
+    auto existsNone = [](const std::string &, const std::string &) {
+        return false;
+    };
+    std::vector<CommittedAtom> seq = {{"ab", "自"}, {"cd", "詞"}};
+    b.observeConsecutiveAtoms(seq, 2, existsNone);
+    b.observeConsecutiveAtoms(seq, 2, existsNone);
+
+    a.mergeFrom(b);
+    assert(a.lookup("ab", "甲")->count == 2); // max, not sum
+    assert(a.lookup("cd", "乙").has_value());
+    assert(a.lookupContext("人", "工").has_value());
+    assert(a.lookupContext("人", "才").has_value());
+    assert(a.autoPhrases().size() == 1);
+    assert(a.autoPhrases()[0].phrase == "自詞");
+
+    // Re-merging same store must not duplicate auto-phrases
+    a.mergeFrom(b);
+    assert(a.autoPhrases().size() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -330,6 +361,7 @@ int main() {
     testLegacyPhase1FormatAndCorruptLines();
     testDuplicateCandidateDeduplication();
     testPruningCap();
+    testMergeFrom();
     std::cout << "All ez75 Phase 2 learning unit tests passed.\n";
     return 0;
 }
