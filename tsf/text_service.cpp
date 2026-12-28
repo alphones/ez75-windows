@@ -1,0 +1,523 @@
+#include "text_service.h"
+
+#include "composition.h"
+#include "display_attribute.h"
+#include "dllmain.h"
+#include "guids.h"
+#include "utf_util.h"
+
+#include <new>
+#include <string>
+
+namespace ez75::tsf {
+
+namespace {
+
+bool isCtrlSpaceToggle(UINT vk, const EzKeyEvent &ev) {
+    return vk == VK_SPACE && ev.ctrl && !ev.alt && !ev.win;
+}
+
+void setCompartmentDword(ITfThreadMgr *threadMgr, TfClientId clientId,
+                         REFGUID rguid, DWORD value) {
+    if (threadMgr == nullptr) {
+        return;
+    }
+    ITfCompartmentMgr *compMgr = nullptr;
+    if (FAILED(threadMgr->QueryInterface(
+            IID_ITfCompartmentMgr, reinterpret_cast<void **>(&compMgr))) ||
+        compMgr == nullptr) {
+        return;
+    }
+    ITfCompartment *comp = nullptr;
+    if (SUCCEEDED(compMgr->GetCompartment(rguid, &comp)) && comp != nullptr) {
+        VARIANT var;
+        VariantInit(&var);
+        var.vt = VT_I4;
+        var.lVal = static_cast<LONG>(value);
+        comp->SetValue(clientId, &var);
+        VariantClear(&var);
+        comp->Release();
+    }
+    compMgr->Release();
+}
+
+} // namespace
+
+EzTextService::EzTextService() { DllAddRef(); }
+
+EzTextService::~EzTextService() {
+    releaseComposition();
+    DllRelease();
+}
+
+STDMETHODIMP EzTextService::QueryInterface(REFIID riid, void **ppvObj) {
+    if (ppvObj == nullptr) {
+        return E_POINTER;
+    }
+    *ppvObj = nullptr;
+
+    if (IsEqualIID(riid, IID_IUnknown) ||
+        IsEqualIID(riid, IID_ITfTextInputProcessor) ||
+        IsEqualIID(riid, IID_ITfTextInputProcessorEx)) {
+        *ppvObj = static_cast<ITfTextInputProcessorEx *>(this);
+    } else if (IsEqualIID(riid, IID_ITfThreadMgrEventSink)) {
+        *ppvObj = static_cast<ITfThreadMgrEventSink *>(this);
+    } else if (IsEqualIID(riid, IID_ITfKeyEventSink)) {
+        *ppvObj = static_cast<ITfKeyEventSink *>(this);
+    } else if (IsEqualIID(riid, IID_ITfCompositionSink)) {
+        *ppvObj = static_cast<ITfCompositionSink *>(this);
+    } else if (IsEqualIID(riid, IID_ITfDisplayAttributeProvider)) {
+        *ppvObj = static_cast<ITfDisplayAttributeProvider *>(this);
+    }
+
+    if (*ppvObj != nullptr) {
+        AddRef();
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+STDMETHODIMP_(ULONG) EzTextService::AddRef() {
+    return static_cast<ULONG>(++refCount_);
+}
+
+STDMETHODIMP_(ULONG) EzTextService::Release() {
+    const LONG count = --refCount_;
+    if (count == 0) {
+        delete this;
+    }
+    return static_cast<ULONG>(count);
+}
+
+STDMETHODIMP EzTextService::Activate(ITfThreadMgr *ptim, TfClientId tid) {
+    return ActivateEx(ptim, tid, 0);
+}
+
+STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
+                                       DWORD dwFlags) {
+    if (ptim == nullptr) {
+        return E_INVALIDARG;
+    }
+
+    Deactivate();
+
+    threadMgr_ = ptim;
+    threadMgr_->AddRef();
+    clientId_ = tid;
+    activateFlags_ = dwFlags;
+
+    const std::string dictDir = resolveDictDir(g_hInst);
+    if (!dictDir.empty()) {
+        const std::string mainDict = dictDir + "\\ez75-main.ezdict";
+        const std::string zhuyinDict = dictDir + "\\ez75-zhuyin.ezdict";
+        const std::string learningPath = resolveLearningPath();
+        engineReady_ = engine_.init(mainDict, zhuyinDict, learningPath);
+    } else {
+        engineReady_ = false;
+    }
+
+    if (!initThreadMgrEventSink()) {
+        Deactivate();
+        return E_FAIL;
+    }
+    if (!initKeyEventSink()) {
+        Deactivate();
+        return E_FAIL;
+    }
+
+    initDisplayAttributeAtom();
+    isChineseMode_ = true;
+    shiftTap_.reset();
+    updateInputModeCompartments();
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::Deactivate() {
+    if (composition_ != nullptr && threadMgr_ != nullptr) {
+        ITfDocumentMgr *dim = nullptr;
+        if (SUCCEEDED(threadMgr_->GetFocus(&dim)) && dim != nullptr) {
+            ITfContext *ctx = nullptr;
+            if (SUCCEEDED(dim->GetTop(&ctx)) && ctx != nullptr) {
+                clearCompositionOnContext(ctx);
+                ctx->Release();
+            }
+            dim->Release();
+        }
+    }
+    releaseComposition();
+
+    if (engineReady_) {
+        engine_.reset(true);
+        engine_.flushLearning();
+    }
+    engineReady_ = false;
+    shiftTap_.reset();
+
+    uninitKeyEventSink();
+    uninitThreadMgrEventSink();
+
+    if (threadMgr_ != nullptr) {
+        threadMgr_->Release();
+        threadMgr_ = nullptr;
+    }
+    clientId_ = TF_CLIENTID_NULL;
+    activateFlags_ = 0;
+    return S_OK;
+}
+
+bool EzTextService::initThreadMgrEventSink() {
+    if (threadMgr_ == nullptr) {
+        return false;
+    }
+    ITfSource *source = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(
+            IID_ITfSource, reinterpret_cast<void **>(&source))) ||
+        source == nullptr) {
+        return false;
+    }
+    const HRESULT hr = source->AdviseSink(
+        IID_ITfThreadMgrEventSink,
+        static_cast<ITfThreadMgrEventSink *>(this), &threadMgrEventSinkCookie_);
+    source->Release();
+    return SUCCEEDED(hr);
+}
+
+void EzTextService::uninitThreadMgrEventSink() {
+    if (threadMgr_ == nullptr ||
+        threadMgrEventSinkCookie_ == TF_INVALID_COOKIE) {
+        return;
+    }
+    ITfSource *source = nullptr;
+    if (SUCCEEDED(threadMgr_->QueryInterface(
+            IID_ITfSource, reinterpret_cast<void **>(&source))) &&
+        source != nullptr) {
+        source->UnadviseSink(threadMgrEventSinkCookie_);
+        source->Release();
+    }
+    threadMgrEventSinkCookie_ = TF_INVALID_COOKIE;
+}
+
+bool EzTextService::initKeyEventSink() {
+    if (threadMgr_ == nullptr) {
+        return false;
+    }
+    ITfKeystrokeMgr *keyMgr = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(
+            IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) ||
+        keyMgr == nullptr) {
+        return false;
+    }
+    const HRESULT hr =
+        keyMgr->AdviseKeyEventSink(clientId_, static_cast<ITfKeyEventSink *>(this), TRUE);
+    keyMgr->Release();
+    return SUCCEEDED(hr);
+}
+
+void EzTextService::uninitKeyEventSink() {
+    if (threadMgr_ == nullptr || clientId_ == TF_CLIENTID_NULL) {
+        return;
+    }
+    ITfKeystrokeMgr *keyMgr = nullptr;
+    if (SUCCEEDED(threadMgr_->QueryInterface(
+            IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) &&
+        keyMgr != nullptr) {
+        keyMgr->UnadviseKeyEventSink(clientId_);
+        keyMgr->Release();
+    }
+}
+
+void EzTextService::initDisplayAttributeAtom() {
+    inputDisplayAttrAtom_ = TF_INVALID_GUIDATOM;
+    ITfCategoryMgr *catMgr = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr,
+                                   CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
+                                   reinterpret_cast<void **>(&catMgr))) &&
+        catMgr != nullptr) {
+        catMgr->RegisterGUID(GUID_Ez75DisplayAttributeInput,
+                             &inputDisplayAttrAtom_);
+        catMgr->Release();
+    }
+}
+
+void EzTextService::updateInputModeCompartments() {
+    setCompartmentDword(threadMgr_, clientId_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+                        1);
+    const DWORD conversion = isChineseMode_
+                                 ? (TF_CONVERSIONMODE_NATIVE |
+                                    TF_CONVERSIONMODE_SYMBOL)
+                                 : TF_CONVERSIONMODE_ALPHANUMERIC;
+    setCompartmentDword(threadMgr_, clientId_,
+                        GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
+                        conversion);
+}
+
+void EzTextService::toggleChineseMode(ITfContext *pic) {
+    isChineseMode_ = !isChineseMode_;
+    if (engineReady_) {
+        engine_.reset(true);
+        engine_.flushLearning();
+    }
+    if (pic != nullptr && composition_ != nullptr) {
+        clearCompositionOnContext(pic);
+    }
+    updateInputModeCompartments();
+}
+
+void EzTextService::clearCompositionOnContext(ITfContext *pic) {
+    if (pic == nullptr || composition_ == nullptr) {
+        return;
+    }
+    requestEditSession(
+        pic, clientId_, TF_ES_READWRITE,
+        [this, pic](TfEditCookie ec) -> HRESULT {
+            return terminateCompositionInEditSession(ec, pic, &composition_);
+        });
+}
+
+void EzTextService::releaseComposition() {
+    if (composition_ != nullptr) {
+        composition_->Release();
+        composition_ = nullptr;
+    }
+}
+
+// ITfThreadMgrEventSink
+STDMETHODIMP EzTextService::OnInitDocumentMgr(ITfDocumentMgr *pdim) {
+    UNREFERENCED_PARAMETER(pdim);
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnUninitDocumentMgr(ITfDocumentMgr *pdim) {
+    UNREFERENCED_PARAMETER(pdim);
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
+                                       ITfDocumentMgr *pdimPrevFocus) {
+    UNREFERENCED_PARAMETER(pdimFocus);
+    if (pdimPrevFocus != nullptr && composition_ != nullptr) {
+        ITfContext *prevCtx = nullptr;
+        if (SUCCEEDED(pdimPrevFocus->GetTop(&prevCtx)) && prevCtx != nullptr) {
+            clearCompositionOnContext(prevCtx);
+            prevCtx->Release();
+        }
+    }
+    shiftTap_.reset();
+    if (engineReady_) {
+        engine_.reset(true);
+        engine_.flushLearning();
+    }
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnPushContext(ITfContext *pic) {
+    UNREFERENCED_PARAMETER(pic);
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnPopContext(ITfContext *pic) {
+    UNREFERENCED_PARAMETER(pic);
+    return S_OK;
+}
+
+// ITfKeyEventSink
+STDMETHODIMP EzTextService::OnSetFocus(BOOL fForeground) {
+    if (!fForeground) {
+        shiftTap_.reset();
+        if (engineReady_) {
+            engine_.flushLearning();
+        }
+    }
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
+                                          LPARAM lParam, BOOL *pfEaten) {
+    if (pfEaten == nullptr) {
+        return E_INVALIDARG;
+    }
+    *pfEaten = FALSE;
+
+    const UINT vk = static_cast<UINT>(wParam);
+    shiftTap_.onKeyDown(vk);
+
+    BYTE kbdState[256]{};
+    if (!GetKeyboardState(kbdState)) {
+        return S_OK;
+    }
+    const HKL hkl = GetKeyboardLayout(0);
+    const EzKeyEvent ev =
+        translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
+
+    if (isCtrlSpaceToggle(vk, ev)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    if (!isChineseMode_ || !engineReady_) {
+        return S_OK;
+    }
+
+    if (engine_.willHandleKeyEvent(ev)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    // Unhandled non-modifier key while in temporary ENGLISH mode: commit buffer
+    // first, then let the application handle the key.
+    if (engine_.mode() == EzMode::ENGLISH && !isPureModifierVk(vk)) {
+        EzProcessResult res = engine_.handleKeyEvent(ev);
+        if (pic != nullptr &&
+            (!res.commitUtf8.empty() || composition_ != nullptr)) {
+            requestEditSession(
+                pic, clientId_, TF_ES_READWRITE,
+                [this, pic, res = std::move(res)](TfEditCookie ec) -> HRESULT {
+                    return applyProcessResultInEditSession(
+                        ec, pic, static_cast<ITfCompositionSink *>(this),
+                        &composition_, inputDisplayAttrAtom_, res);
+                });
+        }
+        *pfEaten = FALSE;
+        return S_OK;
+    }
+
+    // Clear Bigram / auto-phrase context when user presses unhandled keys in IDLE
+    if (engine_.mode() == EzMode::IDLE && !isPureModifierVk(vk) && !ev.ctrl &&
+        !ev.alt && !ev.win) {
+        engine_.onUnhandledKeyInIdle();
+    }
+
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
+                                      LPARAM lParam, BOOL *pfEaten) {
+    if (pfEaten == nullptr) {
+        return E_INVALIDARG;
+    }
+    *pfEaten = FALSE;
+
+    const UINT vk = static_cast<UINT>(wParam);
+    BYTE kbdState[256]{};
+    if (!GetKeyboardState(kbdState)) {
+        return S_OK;
+    }
+    const HKL hkl = GetKeyboardLayout(0);
+    const EzKeyEvent ev =
+        translateWinKeyToEzKeyEvent(wParam, lParam, kbdState, hkl);
+
+    if (isCtrlSpaceToggle(vk, ev)) {
+        toggleChineseMode(pic);
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    if (!isChineseMode_ || !engineReady_) {
+        return S_OK;
+    }
+
+    EzProcessResult res = engine_.handleKeyEvent(ev);
+    *pfEaten = res.handled ? TRUE : FALSE;
+
+    if (pic != nullptr && (res.uiDirty || !res.commitUtf8.empty())) {
+        requestEditSession(
+            pic, clientId_, TF_ES_READWRITE,
+            [this, pic, res = std::move(res)](TfEditCookie ec) -> HRESULT {
+                return applyProcessResultInEditSession(
+                    ec, pic, static_cast<ITfCompositionSink *>(this),
+                    &composition_, inputDisplayAttrAtom_, res);
+            });
+    }
+
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnTestKeyUp(ITfContext *pic, WPARAM wParam,
+                                        LPARAM lParam, BOOL *pfEaten) {
+    UNREFERENCED_PARAMETER(lParam);
+    if (pfEaten == nullptr) {
+        return E_INVALIDARG;
+    }
+    *pfEaten = FALSE;
+
+    const UINT vk = static_cast<UINT>(wParam);
+    if (shiftTap_.onKeyUp(vk)) {
+        if (!engineReady_ || engine_.mode() == EzMode::IDLE) {
+            toggleChineseMode(pic);
+        }
+    }
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnKeyUp(ITfContext *pic, WPARAM wParam,
+                                    LPARAM lParam, BOOL *pfEaten) {
+    UNREFERENCED_PARAMETER(pic);
+    UNREFERENCED_PARAMETER(wParam);
+    UNREFERENCED_PARAMETER(lParam);
+    if (pfEaten == nullptr) {
+        return E_INVALIDARG;
+    }
+    *pfEaten = FALSE;
+    return S_OK;
+}
+
+STDMETHODIMP EzTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
+                                           BOOL *pfEaten) {
+    UNREFERENCED_PARAMETER(pic);
+    UNREFERENCED_PARAMETER(rguid);
+    if (pfEaten == nullptr) {
+        return E_INVALIDARG;
+    }
+    *pfEaten = FALSE;
+    return S_OK;
+}
+
+// ITfCompositionSink
+STDMETHODIMP
+EzTextService::OnCompositionTerminated(TfEditCookie ecWrite,
+                                       ITfComposition *pComposition) {
+    UNREFERENCED_PARAMETER(ecWrite);
+    if (pComposition == composition_) {
+        releaseComposition();
+    }
+    if (engineReady_) {
+        engine_.reset(true);
+    }
+    return S_OK;
+}
+
+// ITfDisplayAttributeProvider
+STDMETHODIMP EzTextService::EnumDisplayAttributeInfo(
+    IEnumTfDisplayAttributeInfo **ppEnum) {
+    if (ppEnum == nullptr) {
+        return E_INVALIDARG;
+    }
+    *ppEnum = nullptr;
+    auto *en = new (std::nothrow) EzEnumDisplayAttributeInfo();
+    if (en == nullptr) {
+        return E_OUTOFMEMORY;
+    }
+    *ppEnum = en;
+    return S_OK;
+}
+
+STDMETHODIMP
+EzTextService::GetDisplayAttributeInfo(REFGUID guid,
+                                       ITfDisplayAttributeInfo **ppInfo) {
+    if (ppInfo == nullptr) {
+        return E_INVALIDARG;
+    }
+    *ppInfo = nullptr;
+
+    if (IsEqualGUID(guid, GUID_Ez75DisplayAttributeInput)) {
+        auto *info = new (std::nothrow) EzDisplayAttributeInfo();
+        if (info == nullptr) {
+            return E_OUTOFMEMORY;
+        }
+        *ppInfo = info;
+        return S_OK;
+    }
+    return E_INVALIDARG;
+}
+
+} // namespace ez75::tsf

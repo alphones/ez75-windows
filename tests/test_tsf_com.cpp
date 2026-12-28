@@ -1,0 +1,161 @@
+#include "guids.h"
+#include "key_translator.h"
+
+#include <msctf.h>
+#include <objbase.h>
+
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+using ez75::EzKeyEvent;
+using ez75::tsf::isPureModifierVk;
+using ez75::tsf::ShiftTapDetector;
+using ez75::tsf::translateWinKeyToEzKeyEvent;
+
+namespace {
+
+void testKeyTranslation() {
+    BYTE state[256]{};
+    const HKL hkl = GetKeyboardLayout(0);
+
+    // Special keys
+    assert(translateWinKeyToEzKeyEvent(VK_SPACE, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Space);
+    assert(translateWinKeyToEzKeyEvent(VK_RETURN, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Enter);
+    assert(translateWinKeyToEzKeyEvent(VK_BACK, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::BackSpace);
+    assert(translateWinKeyToEzKeyEvent(VK_ESCAPE, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Escape);
+    assert(translateWinKeyToEzKeyEvent(VK_TAB, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Tab);
+    assert(translateWinKeyToEzKeyEvent(VK_LEFT, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Left);
+    assert(translateWinKeyToEzKeyEvent(VK_RIGHT, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Right);
+    assert(translateWinKeyToEzKeyEvent(VK_UP, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Up);
+    assert(translateWinKeyToEzKeyEvent(VK_DOWN, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::Down);
+    assert(translateWinKeyToEzKeyEvent(VK_PRIOR, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::PageUp);
+    assert(translateWinKeyToEzKeyEvent(VK_NEXT, 0, state, hkl).special ==
+           EzKeyEvent::SpecialKey::PageDown);
+
+    // Numpad 0..9
+    for (int d = 0; d <= 9; ++d) {
+        auto ev = translateWinKeyToEzKeyEvent(VK_NUMPAD0 + d, 0, state, hkl);
+        assert(ev.numpadDigit == d);
+        assert(ev.unicode == 0);
+    }
+
+    // Pure modifiers
+    assert(isPureModifierVk(VK_SHIFT));
+    assert(isPureModifierVk(VK_LCONTROL));
+    assert(isPureModifierVk(VK_RMENU));
+    assert(!isPureModifierVk('A'));
+
+    // Ctrl+C flag
+    state[VK_CONTROL] = 0x80;
+    auto ctrlC = translateWinKeyToEzKeyEvent('C', 0, state, hkl);
+    assert(ctrlC.ctrl && !ctrlC.alt && !ctrlC.win);
+    std::memset(state, 0, sizeof(state));
+
+    // Alt+2 resolves digit '2' while preserving alt=true
+    state[VK_MENU] = 0x80;
+    auto alt2 = translateWinKeyToEzKeyEvent('2', 0, state, hkl);
+    assert(alt2.alt && !alt2.ctrl && !alt2.win);
+    assert(alt2.unicode == '2');
+    std::memset(state, 0, sizeof(state));
+
+    // ShiftTapDetector
+    ShiftTapDetector detector;
+    detector.onKeyDown(VK_LSHIFT);
+    assert(detector.onKeyUp(VK_LSHIFT));
+
+    detector.onKeyDown(VK_SHIFT);
+    detector.onKeyDown('A');
+    assert(!detector.onKeyUp(VK_SHIFT));
+}
+
+void testComServerLifecycle(const wchar_t *dllPath) {
+    const HRESULT coInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    assert(SUCCEEDED(coInit));
+
+    HMODULE hMod = LoadLibraryW(dllPath);
+    assert(hMod != nullptr);
+
+    using FnDllGetClassObject = HRESULT(STDAPICALLTYPE *)(REFCLSID, REFIID, LPVOID *);
+    using FnDllCanUnloadNow = HRESULT(STDAPICALLTYPE *)();
+    using FnDllRegister = HRESULT(STDAPICALLTYPE *)();
+
+    auto pGetClassObject = reinterpret_cast<FnDllGetClassObject>(
+        GetProcAddress(hMod, "DllGetClassObject"));
+    auto pCanUnloadNow = reinterpret_cast<FnDllCanUnloadNow>(
+        GetProcAddress(hMod, "DllCanUnloadNow"));
+    auto pRegisterServer = reinterpret_cast<FnDllRegister>(
+        GetProcAddress(hMod, "DllRegisterServer"));
+    auto pUnregisterServer = reinterpret_cast<FnDllRegister>(
+        GetProcAddress(hMod, "DllUnregisterServer"));
+
+    assert(pGetClassObject != nullptr);
+    assert(pCanUnloadNow != nullptr);
+    assert(pRegisterServer != nullptr);
+    assert(pUnregisterServer != nullptr);
+
+    assert(pCanUnloadNow() == S_OK);
+
+    IClassFactory *factory = nullptr;
+    assert(SUCCEEDED(pGetClassObject(CLSID_Ez75TextService, IID_IClassFactory,
+                                     reinterpret_cast<void **>(&factory))));
+    assert(factory != nullptr);
+    assert(pCanUnloadNow() == S_FALSE);
+
+    ITfTextInputProcessorEx *tipEx = nullptr;
+    assert(SUCCEEDED(factory->CreateInstance(
+        nullptr, IID_ITfTextInputProcessorEx,
+        reinterpret_cast<void **>(&tipEx))));
+    assert(tipEx != nullptr);
+
+    auto assertQI = [tipEx](REFIID iid) {
+        IUnknown *punk = nullptr;
+        const HRESULT hr =
+            tipEx->QueryInterface(iid, reinterpret_cast<void **>(&punk));
+        assert(SUCCEEDED(hr) && punk != nullptr);
+        punk->Release();
+    };
+
+    assertQI(IID_ITfTextInputProcessor);
+    assertQI(IID_ITfTextInputProcessorEx);
+    assertQI(IID_ITfKeyEventSink);
+    assertQI(IID_ITfThreadMgrEventSink);
+    assertQI(IID_ITfCompositionSink);
+    assertQI(IID_ITfDisplayAttributeProvider);
+
+    // Unknown IID must fail cleanly with E_NOINTERFACE
+    {
+        IUnknown *punk = nullptr;
+        const HRESULT hr = tipEx->QueryInterface(
+            GUID_Ez75LangBarItem, reinterpret_cast<void **>(&punk));
+        assert(hr == E_NOINTERFACE && punk == nullptr);
+    }
+
+    tipEx->Release();
+    factory->Release();
+    assert(pCanUnloadNow() == S_OK);
+
+    FreeLibrary(hMod);
+    CoUninitialize();
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    assert(argc >= 2);
+    testKeyTranslation();
+    testComServerLifecycle(argv[1]);
+    std::cout << "All ez75 TSF COM & key translation tests passed.\n";
+    return 0;
+}

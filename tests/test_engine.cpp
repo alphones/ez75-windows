@@ -449,6 +449,57 @@ void testLearningBigramAutoPhraseAndPersistence(
     fs::remove(tsvPath);
 }
 
+void testWillHandleKeyEventParity(const std::string &mainPath,
+                                  const std::string &zhuyinPath) {
+    EzCoreEngine eng;
+    assert(eng.init(mainPath, zhuyinPath));
+
+    // IDLE
+    assert(eng.mode() == EzMode::IDLE);
+    assert(eng.willHandleKeyEvent(keyChar('a')));
+    assert(eng.willHandleKeyEvent(keyChar('G')));
+    assert(eng.willHandleKeyEvent(keyChar(0x2019)));
+    assert(!eng.willHandleKeyEvent(keyChar('c', false, true)));
+    assert(!eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space)));
+    assert(!eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Enter)));
+    eng.onUnhandledKeyInIdle();
+
+    // CODING
+    assert(eng.handleKeyEvent(keyChar('6')).handled);
+    assert(eng.mode() == EzMode::CODING);
+    assert(eng.willHandleKeyEvent(keyChar('\'')));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Enter)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::BackSpace)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Escape)));
+    assert(!eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Left)));
+    assert(!eng.willHandleKeyEvent(keyChar('c', false, true)));
+
+    // SHOWING
+    assert(eng.handleKeyEvent(keyChar('\'')).handled);
+    assert(eng.handleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space)).handled);
+    assert(eng.mode() == EzMode::SHOWING);
+    assert(eng.willHandleKeyEvent(keyChar('1')));
+    assert(eng.willHandleKeyEvent(keyChar('2', false, false, true))); // Alt+2
+    assert(!eng.willHandleKeyEvent(keyChar('9', false, false, true))); // Alt+9 out of range
+    assert(!eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Tab, false, false, true)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::PageDown)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Tab, true)));
+    assert(eng.willHandleKeyEvent(keyChar('a'))); // continuing radical
+
+    // ENGLISH
+    eng.reset();
+    assert(eng.handleKeyEvent(keyChar('A')).handled);
+    assert(eng.mode() == EzMode::ENGLISH);
+    assert(eng.willHandleKeyEvent(keyChar('b')));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Enter)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::BackSpace)));
+    assert(eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Escape)));
+    assert(!eng.willHandleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Right)));
+    assert(!eng.willHandleKeyEvent(keyChar('c', false, true)));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -463,6 +514,7 @@ int main(int argc, char **argv) {
     testZhuyinLazyLoadAndRadicalHints(mainPath, zhuyinPath);
     testDynamicPhraseSlicingFallback(mainPath, zhuyinPath);
     testLearningBigramAutoPhraseAndPersistence(mainPath, zhuyinPath);
+    testWillHandleKeyEventParity(mainPath, zhuyinPath);
 
     std::cout << "All ez75 headless engine unit tests passed.\n";
     return 0;

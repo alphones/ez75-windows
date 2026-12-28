@@ -83,8 +83,16 @@ add_ez_test(test_engine tests/test_engine.cpp)
 add_dependencies(test_engine ezdict_data)
 add_test(NAME test_engine COMMAND test_engine "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
 
-# Reserved Windows TSF & tools targets (to be implemented per docs/ARCHITECTURE_WINDOWS.md)
+# Windows TSF COM DLL & verification test
 if (WIN32)
-    # add_subdirectory(tsf)    # eztsf.dll (TSF COM Text Service + Direct2D Candidate UI)
-    #                          # ezsettings (Settings dialog / Win32)
+    add_subdirectory(tsf)
+
+    add_executable(test_tsf_com tests/test_tsf_com.cpp tsf/guids.cpp)
+    target_link_libraries(test_tsf_com PRIVATE eztsf_keys ole32 uuid)
+    target_compile_options(test_tsf_com PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>
+    )
+    add_dependencies(test_tsf_com eztsf)
+    add_test(NAME test_tsf_com COMMAND test_tsf_com "$<TARGET_FILE:eztsf>")
 endif()

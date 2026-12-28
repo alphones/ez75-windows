@@ -201,6 +201,92 @@ EzProcessResult EzCoreEngine::handleKeyEvent(const EzKeyEvent &ev) {
     return {false, {}, false, uiSnapshot()};
 }
 
+bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
+    const uint32_t cp =
+        (ev.special == EzKeyEvent::SpecialKey::None)
+            ? normalizeApostrophe(ev.unicode)
+            : 0;
+
+    switch (mode_) {
+    case EzMode::IDLE:
+        if (ev.ctrl || ev.alt || ev.win ||
+            ev.special != EzKeyEvent::SpecialKey::None) {
+            return false;
+        }
+        return (config_.tempEnglishMode && isTempEnglishTrigger(cp)) ||
+               mainDict_.isInputCode(cp);
+
+    case EzMode::ENGLISH:
+        if (ev.ctrl || ev.alt || ev.win) {
+            return false;
+        }
+        switch (ev.special) {
+        case EzKeyEvent::SpecialKey::Escape:
+        case EzKeyEvent::SpecialKey::BackSpace:
+        case EzKeyEvent::SpecialKey::Enter:
+        case EzKeyEvent::SpecialKey::Space:
+            return true;
+        case EzKeyEvent::SpecialKey::None:
+            return isTempEnglishChar(cp);
+        default:
+            return false;
+        }
+
+    case EzMode::CODING:
+        if (ev.ctrl || ev.alt || ev.win) {
+            return false;
+        }
+        switch (ev.special) {
+        case EzKeyEvent::SpecialKey::Escape:
+        case EzKeyEvent::SpecialKey::BackSpace:
+        case EzKeyEvent::SpecialKey::Enter:
+        case EzKeyEvent::SpecialKey::Space:
+            return true;
+        case EzKeyEvent::SpecialKey::None:
+            return mainDict_.isInputCode(cp);
+        default:
+            return false;
+        }
+
+    case EzMode::SHOWING: {
+        if (ev.alt && !ev.ctrl && !ev.win) {
+            const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+            return selIdx >= 0 &&
+                   static_cast<size_t>(selIdx) < currentPageItemCount();
+        }
+        if (ev.ctrl || ev.alt || ev.win) {
+            return false;
+        }
+        const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+        if (selIdx >= 0 &&
+            static_cast<size_t>(selIdx) < currentPageItemCount()) {
+            return true;
+        }
+        switch (ev.special) {
+        case EzKeyEvent::SpecialKey::Right:
+        case EzKeyEvent::SpecialKey::Down:
+        case EzKeyEvent::SpecialKey::Left:
+        case EzKeyEvent::SpecialKey::Up:
+        case EzKeyEvent::SpecialKey::Tab:
+        case EzKeyEvent::SpecialKey::PageDown:
+        case EzKeyEvent::SpecialKey::Space:
+        case EzKeyEvent::SpecialKey::PageUp:
+        case EzKeyEvent::SpecialKey::Enter:
+        case EzKeyEvent::SpecialKey::BackSpace:
+        case EzKeyEvent::SpecialKey::Escape:
+            return true;
+        case EzKeyEvent::SpecialKey::None:
+            return mainDict_.isInputCode(cp);
+        default:
+            return false;
+        }
+    }
+    }
+    return false;
+}
+
+void EzCoreEngine::onUnhandledKeyInIdle() { clearContext(); }
+
 EzProcessResult EzCoreEngine::handleIdleKey(const EzKeyEvent &ev) {
     if (ev.ctrl || ev.alt || ev.win) {
         return {false, {}, false, uiSnapshot()};

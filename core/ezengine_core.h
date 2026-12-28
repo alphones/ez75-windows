@@ -94,6 +94,9 @@ public:
     const EzLearningStore &learningStore() const { return learningStore_; }
 
     EzProcessResult handleKeyEvent(const EzKeyEvent &ev);
+    bool willHandleKeyEvent(const EzKeyEvent &ev) const;
+    void onUnhandledKeyInIdle();
+    EzMode mode() const { return mode_; }
     EzProcessResult selectCandidateAt(size_t indexInPage);
     EzProcessResult reset(bool clearCtx = true);
     EzUiSnapshot uiSnapshot() const;
