@@ -29,6 +29,16 @@ private:
     bool otherKeyPressed_ = false;
 };
 
+class LeftShiftOnlyTracker {
+public:
+    void onKeyDown(WPARAM wParam, LPARAM lParam, bool ctrlDown, bool altDown);
+    bool consumeIfLeftShiftOnly();
+    void reset();
+
+private:
+    bool leftShiftOnly_ = false;
+};
+
 } // namespace ez75::tsf
 
 #endif

@@ -158,7 +158,7 @@ STDMETHODIMP EzLangBarButton::GetIcon(HICON *phIcon) {
     const int cx = GetSystemMetrics(SM_CXSMICON);
     const int cy = GetSystemMetrics(SM_CYSMICON);
     const int sizePx = (std::max)(16, (std::max)(cx, cy));
-    HICON icon = createModeTextIcon(zh ? L'輕' : L'英', sizePx);
+    HICON icon = createModeTextIcon(zh ? L'中' : L'英', sizePx);
     if (icon == nullptr) {
         icon = static_cast<HICON>(LoadImageW(
             g_hInst, MAKEINTRESOURCEW(IDI_EZ75_ICON), IMAGE_ICON, cx, cy,
@@ -173,7 +173,7 @@ STDMETHODIMP EzLangBarButton::GetText(BSTR *pbstrText) {
         return E_INVALIDARG;
     }
     const bool zh = isChineseFn_ ? isChineseFn_() : true;
-    *pbstrText = SysAllocString(zh ? L"輕" : L"英");
+    *pbstrText = SysAllocString(zh ? L"中" : L"英");
     return (*pbstrText != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
 

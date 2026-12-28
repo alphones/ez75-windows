@@ -160,4 +160,32 @@ void ShiftTapDetector::reset() {
     otherKeyPressed_ = false;
 }
 
+void LeftShiftOnlyTracker::onKeyDown(WPARAM wParam, LPARAM lParam,
+                                     bool ctrlDown, bool altDown) {
+    const UINT vk = static_cast<UINT>(wParam);
+    const UINT scanCode = static_cast<UINT>((lParam >> 16) & 0xFF);
+    const bool isRepeat = (lParam & 0x40000000) != 0;
+
+    if (vk == VK_SHIFT || vk == VK_LSHIFT) {
+        if (scanCode == 0x36) {
+            // Right Shift
+            leftShiftOnly_ = false;
+        } else if (!isRepeat) {
+            leftShiftOnly_ = (!ctrlDown && !altDown);
+        } else if (ctrlDown || altDown) {
+            leftShiftOnly_ = false;
+        }
+    } else {
+        leftShiftOnly_ = false;
+    }
+}
+
+bool LeftShiftOnlyTracker::consumeIfLeftShiftOnly() {
+    const bool was = leftShiftOnly_;
+    leftShiftOnly_ = false;
+    return was;
+}
+
+void LeftShiftOnlyTracker::reset() { leftShiftOnly_ = false; }
+
 } // namespace ez75::tsf

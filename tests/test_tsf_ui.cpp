@@ -155,7 +155,7 @@ void testCandidateWindowLifecycle() {
 }
 
 void testModeTextIcons() {
-    for (wchar_t ch : {L'輕', L'英'}) {
+    for (wchar_t ch : {L'中', L'英'}) {
         HICON hIcon = ez75::tsf::createModeTextIcon(ch, 24);
         assert(hIcon != nullptr);
         ICONINFO ii{};

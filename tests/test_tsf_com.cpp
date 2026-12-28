@@ -11,6 +11,7 @@
 
 using ez75::EzKeyEvent;
 using ez75::tsf::isPureModifierVk;
+using ez75::tsf::LeftShiftOnlyTracker;
 using ez75::tsf::ShiftTapDetector;
 using ez75::tsf::translateWinKeyToEzKeyEvent;
 
@@ -78,6 +79,37 @@ void testKeyTranslation() {
     detector.onKeyDown(VK_SHIFT);
     detector.onKeyDown('A');
     assert(!detector.onKeyUp(VK_SHIFT));
+
+    // LeftShiftOnlyTracker (matches SampleIME TF_MOD_ON_KEYUP pattern)
+    LeftShiftOnlyTracker ls;
+    const LPARAM lShiftDown = (0x2A << 16);
+    const LPARAM lShiftRepeat = (0x2A << 16) | 0x40000000;
+    const LPARAM rShiftDown = (0x36 << 16);
+
+    // Clean Left Shift tap
+    ls.onKeyDown(VK_SHIFT, lShiftDown, false, false);
+    assert(ls.consumeIfLeftShiftOnly());
+    assert(!ls.consumeIfLeftShiftOnly()); // cleared after consume
+
+    // Held Left Shift with repeat stays true
+    ls.onKeyDown(VK_SHIFT, lShiftDown, false, false);
+    ls.onKeyDown(VK_SHIFT, lShiftRepeat, false, false);
+    assert(ls.consumeIfLeftShiftOnly());
+
+    // Right Shift rejected
+    ls.onKeyDown(VK_SHIFT, rShiftDown, false, false);
+    assert(!ls.consumeIfLeftShiftOnly());
+
+    // Left Shift + 'G' rejected
+    ls.onKeyDown(VK_SHIFT, lShiftDown, false, false);
+    ls.onKeyDown('G', 0, false, false);
+    assert(!ls.consumeIfLeftShiftOnly());
+
+    // Ctrl+LeftShift and Alt+LeftShift rejected
+    ls.onKeyDown(VK_SHIFT, lShiftDown, true, false);
+    assert(!ls.consumeIfLeftShiftOnly());
+    ls.onKeyDown(VK_SHIFT, lShiftDown, false, true);
+    assert(!ls.consumeIfLeftShiftOnly());
 }
 
 void testComServerLifecycle(const wchar_t *dllPath) {

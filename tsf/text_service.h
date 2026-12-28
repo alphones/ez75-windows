@@ -122,6 +122,7 @@ private:
     bool isChineseMode_ = true;
     bool leftShiftPreserved_ = false;
     bool ctrlSpacePreserved_ = false;
+    LeftShiftOnlyTracker leftShiftTracker_;
 
     EzWindowsSettings settings_;
     std::string settingsPath_;

@@ -14,8 +14,7 @@ namespace ez75::tsf {
 
 namespace {
 
-constexpr TF_PRESERVEDKEY kPreservedLeftShift = {
-    VK_SHIFT, TF_MOD_ON_KEYUP | TF_MOD_LSHIFT};
+constexpr TF_PRESERVEDKEY kPreservedLeftShift = {VK_SHIFT, TF_MOD_ON_KEYUP};
 constexpr TF_PRESERVEDKEY kPreservedCtrlSpace = {VK_SPACE, TF_MOD_CONTROL};
 
 constexpr wchar_t kDescLeftShift[] = L"Ez75 Toggle Chinese/English (Left Shift)";
@@ -156,6 +155,7 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
     initDisplayAttributeAtom();
     initLangBar();
     isChineseMode_ = true;
+    leftShiftTracker_.reset();
     syncPreservedKeys();
     updateInputModeCompartments();
     return S_OK;
@@ -184,6 +184,7 @@ STDMETHODIMP EzTextService::Deactivate() {
         engine_.flushLearning();
     }
     engineReady_ = false;
+    leftShiftTracker_.reset();
 
     uninitPreservedKeys();
     uninitKeyEventSink();
@@ -552,6 +553,7 @@ STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
         }
     }
     setActiveContext(nullptr);
+    leftShiftTracker_.reset();
     if (engineReady_) {
         engine_.reset(true);
         engine_.flushLearning();
@@ -574,6 +576,7 @@ STDMETHODIMP EzTextService::OnPopContext(ITfContext *pic) {
 STDMETHODIMP EzTextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
         hideCandidateWindow();
+        leftShiftTracker_.reset();
         if (engineReady_) {
             engine_.flushLearning();
         }
@@ -587,6 +590,11 @@ STDMETHODIMP EzTextService::OnTestKeyDown(ITfContext *pic, WPARAM wParam,
         return E_INVALIDARG;
     }
     *pfEaten = FALSE;
+
+    // Always track Left Shift solo press even when currently in English mode
+    const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    leftShiftTracker_.onKeyDown(wParam, lParam, ctrlDown, altDown);
 
     if (!isChineseMode_ || !engineReady_) {
         return S_OK;
@@ -638,6 +646,10 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
         return E_INVALIDARG;
     }
     *pfEaten = FALSE;
+
+    const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    leftShiftTracker_.onKeyDown(wParam, lParam, ctrlDown, altDown);
 
     if (!isChineseMode_ || !engineReady_) {
         return S_OK;
@@ -692,10 +704,17 @@ STDMETHODIMP EzTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
     }
     *pfEaten = FALSE;
 
-    if ((IsEqualGUID(rguid, GUID_Ez75PreservedKeyLeftShift) &&
-         isShiftToggleEnabled()) ||
-        (IsEqualGUID(rguid, GUID_Ez75PreservedKeyCtrlSpace) &&
-         isCtrlSpaceToggleEnabled())) {
+    if (IsEqualGUID(rguid, GUID_Ez75PreservedKeyLeftShift) &&
+        isShiftToggleEnabled()) {
+        if (leftShiftTracker_.consumeIfLeftShiftOnly()) {
+            toggleChineseMode(pic);
+            *pfEaten = TRUE;
+        }
+        return S_OK;
+    }
+    if (IsEqualGUID(rguid, GUID_Ez75PreservedKeyCtrlSpace) &&
+        isCtrlSpaceToggleEnabled()) {
+        leftShiftTracker_.reset();
         toggleChineseMode(pic);
         *pfEaten = TRUE;
         return S_OK;
