@@ -58,12 +58,12 @@ ez75-windows/
 
 ```powershell
 # x64 Release
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 
 # x86 Release (WOW64)
-cmake -S . -B build-x86 -G "Visual Studio 17 2022" -A Win32
+cmake -S . -B build-x86 -A Win32
 cmake --build build-x86 --config Release
 ctest --test-dir build-x86 -C Release --output-on-failure
 ```

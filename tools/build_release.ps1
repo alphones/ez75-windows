@@ -79,7 +79,7 @@ if (-not $SkipBuild) {
     }
 
     Write-Host "=== 建置並測試 x64 Release ==="
-    & $CMakeExe -S $RepoRoot -B $Build64 -G "Visual Studio 17 2022" -A x64 "-DPython3_EXECUTABLE=$PythonExe"
+    & $CMakeExe -S $RepoRoot -B $Build64 -A x64 "-DPython3_EXECUTABLE=$PythonExe"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $CMakeExe --build $Build64 --config Release
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -87,7 +87,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "=== 建置並測試 x86 Release ==="
-    & $CMakeExe -S $RepoRoot -B $Build86 -G "Visual Studio 17 2022" -A Win32 "-DPython3_EXECUTABLE=$PythonExe"
+    & $CMakeExe -S $RepoRoot -B $Build86 -A Win32 "-DPython3_EXECUTABLE=$PythonExe"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $CMakeExe --build $Build86 --config Release
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
