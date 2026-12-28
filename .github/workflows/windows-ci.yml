@@ -11,6 +11,8 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,3 +58,50 @@ jobs:
             dist/Ez75-2027-Portable-*.zip
             dist/SHA256SUMS
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.Substring(1)
+          $setup = "dist/Ez75-2027-Setup-$ver.exe"
+          $portable = "dist/Ez75-2027-Portable-$ver-win.zip"
+          $sums = "dist/SHA256SUMS"
+          foreach ($f in @($setup, $portable, $sums)) {
+            if (-not (Test-Path $f)) { throw "Missing release asset: $f" }
+          }
+
+          $shaText = (Get-Content -Raw $sums).Trim()
+          $notes = @(
+            ('## 輕鬆輸入法2027 ({0})' -f $tag)
+            ''
+            '### 檔案說明'
+            ('- `Ez75-2027-Setup-{0}.exe`：Windows 10/11 雙架構（x64 + x86）正式安裝檔' -f $ver)
+            ('- `Ez75-2027-Portable-{0}-win.zip`：免安裝可攜版' -f $ver)
+            '- `SHA256SUMS`：SHA-256 校驗碼'
+            ''
+            '### SHA-256'
+            '```'
+            $shaText
+            '```'
+          ) -join "`n"
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          gh release view $tag 2>&1 | Out-Null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if ($releaseExists) {
+            gh release upload $tag $setup $portable $sums --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag $setup $portable $sums --title "Ez75 2027 $tag" --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
