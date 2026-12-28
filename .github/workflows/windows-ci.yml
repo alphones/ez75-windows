@@ -1,0 +1,58 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configure x64 (Release)
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build x64 (Release)
+        run: cmake --build build --config Release
+
+      - name: Test x64 (Release)
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Configure x86 (Release)
+        run: cmake -S . -B build-x86 -G "Visual Studio 17 2022" -A Win32
+
+      - name: Build x86 (Release)
+        run: cmake --build build-x86 --config Release
+
+      - name: Test x86 (Release)
+        run: ctest --test-dir build-x86 -C Release --output-on-failure
+
+      - name: Package dual-arch installer, portable zip, and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = "1.0.0"
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          }
+          .\tools\build_release.ps1 -SkipBuild -Version $ver
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ez75-windows-release
+          path: |
+            dist/Ez75-2027-Setup-*.exe
+            dist/Ez75-2027-Portable-*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
