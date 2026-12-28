@@ -8,6 +8,16 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using ez75::CandidateRankItem;
 using ez75::EzDictionary;
 
@@ -151,6 +161,35 @@ void testMalformedFilesRejected() {
     fs::remove(badFile);
 }
 
+#ifdef _WIN32
+void testRenameWhileMapped(const std::string &zhuyinPath) {
+    namespace fs = std::filesystem;
+    const fs::path src =
+        fs::temp_directory_path() / "ez75_rename_while_mapped.ezdict";
+    const fs::path dst =
+        fs::temp_directory_path() / "ez75_rename_while_mapped.ezdict.old";
+    fs::remove(src);
+    fs::remove(dst);
+    fs::copy_file(fs::u8path(zhuyinPath), src,
+                  fs::copy_options::overwrite_existing);
+
+    EzDictionary dict;
+    assert(dict.open(src.u8string()));
+    assert(dict.isOpen());
+
+    // FILE_SHARE_DELETE allows renaming while memory-mapped on Windows
+    assert(MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING));
+
+    // Existing mapped view must remain readable after rename
+    std::vector<CandidateRankItem> zy;
+    dict.matchExact("\\-3", zy);
+    assert(!zy.empty() && zy[0].word == "爾");
+
+    dict.close();
+    assert(fs::remove(dst));
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -164,6 +203,9 @@ int main(int argc, char **argv) {
     testReverseLookup(mainDict);
     testRuntimeOverlay(mainDict);
     testMalformedFilesRejected();
+#ifdef _WIN32
+    testRenameWhileMapped(argv[2]);
+#endif
 
     std::cout << "All ez75 dictionary unit tests passed.\n";
     return 0;

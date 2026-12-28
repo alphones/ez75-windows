@@ -41,11 +41,11 @@ CloseApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "{#StageDir}\x64\eztsf.dll"; DestDir: "{app}\x64"; Flags: ignoreversion
-Source: "{#StageDir}\x86\eztsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion
-Source: "{#StageDir}\data\ez75-main.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion
-Source: "{#StageDir}\data\ez75-zhuyin.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion
-Source: "{#StageDir}\ezsettings.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\x64\eztsf.dll"; DestDir: "{app}\x64"; Flags: ignoreversion restartreplace
+Source: "{#StageDir}\x86\eztsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion restartreplace
+Source: "{#StageDir}\data\ez75-main.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion restartreplace
+Source: "{#StageDir}\data\ez75-zhuyin.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion restartreplace
+Source: "{#StageDir}\ezsettings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\ez75.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -72,16 +72,16 @@ const
 function MoveFileExW(lpExistingFileName, lpNewFileName: string; dwFlags: LongWord): Boolean;
   external 'MoveFileExW@kernel32.dll stdcall';
 
-procedure RotateLockedDll(const DllPath: string);
+procedure RotateLockedFile(const FilePath: string);
 var
   OldPath: string;
   Timestamp: string;
 begin
-  if FileExists(DllPath) then
+  if FileExists(FilePath) then
   begin
     Timestamp := GetDateTimeString('yyyymmddhhnnss', #0, #0);
-    OldPath := DllPath + '.old.' + Timestamp;
-    if RenameFile(DllPath, OldPath) then
+    OldPath := FilePath + '.old.' + Timestamp;
+    if RenameFile(FilePath, OldPath) then
     begin
       MoveFileExW(OldPath, '', MOVEFILE_DELAY_UNTIL_REBOOT);
     end;
@@ -95,8 +95,11 @@ var
 begin
   if CurStep = ssInstall then
   begin
-    RotateLockedDll(ExpandConstant('{app}\x64\eztsf.dll'));
-    RotateLockedDll(ExpandConstant('{app}\x86\eztsf.dll'));
+    RotateLockedFile(ExpandConstant('{app}\x64\eztsf.dll'));
+    RotateLockedFile(ExpandConstant('{app}\x86\eztsf.dll'));
+    RotateLockedFile(ExpandConstant('{app}\data\ez75-main.ezdict'));
+    RotateLockedFile(ExpandConstant('{app}\data\ez75-zhuyin.ezdict'));
+    RotateLockedFile(ExpandConstant('{app}\ezsettings.exe'));
   end
   else if CurStep = ssPostInstall then
   begin
