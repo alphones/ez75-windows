@@ -48,6 +48,8 @@ Source: "{#StageDir}\data\ez75-zhuyin.ezdict"; DestDir: "{app}\data"; Flags: ign
 Source: "{#StageDir}\ezsettings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\ez75.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\ezphrase.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\setup_appcontainer_acl.ps1"; DestDir: "{app}"; Flags: ignoreversion
 

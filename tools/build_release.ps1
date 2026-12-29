@@ -110,6 +110,8 @@ Copy-Item -Force (Join-Path $Build64 "tsf\ez75.ico") (Join-Path $StageDir "ez75.
 Copy-Item -Force (Join-Path $Build64 "tsf\Release\data\ez75-main.ezdict") (Join-Path $StageDir "data\ez75-main.ezdict")
 Copy-Item -Force (Join-Path $Build64 "tsf\Release\data\ez75-zhuyin.ezdict") (Join-Path $StageDir "data\ez75-zhuyin.ezdict")
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE") (Join-Path $StageDir "LICENSE")
+Copy-Item -Force (Join-Path $RepoRoot "ezphrase.txt") (Join-Path $StageDir "ezphrase.txt")
+Copy-Item -Force (Join-Path $RepoRoot "NOTICE.md") (Join-Path $StageDir "NOTICE.md")
 Copy-Item -Force (Join-Path $RepoRoot "README.md") (Join-Path $StageDir "README.md")
 Copy-Item -Force (Join-Path $RepoRoot "tools\setup_appcontainer_acl.ps1") (Join-Path $StageDir "setup_appcontainer_acl.ps1")
 

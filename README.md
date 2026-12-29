@@ -97,4 +97,6 @@ powershell -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -Version 1.0.
 
 ## License
 
-GNU General Public License v3.0（見 [LICENSE](LICENSE)）。
+- **程式碼授權**：GNU General Public License v3.0（見 [LICENSE](LICENSE)）。
+- **詞庫授權**：《輕鬆資訊「輕鬆輸入法大詞庫」公眾授權書》v1.0（見 [ezphrase.txt](ezphrase.txt)，原文隨附且禁止修改）。
+- **修改紀錄與非官方聲明**：見 [NOTICE.md](NOTICE.md)（含詞庫修改歷程、第三方 `libchewing` 來源說明，以及「本專案為社群開源衍生實作，與輕鬆資訊企業社官方商業產品無關」聲明）。

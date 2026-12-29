@@ -10,7 +10,7 @@
 
 | 檔案 | 條目數 | 內容與用途 |
 | :--- | :--- | :--- |
-| [data/ez75-main.txt.gz](../data/ez75-main.txt.gz) | **265,811 筆**（含標頭 265,814 行） | 主字典（單字、詞組、符號、`\` 詞音詞組、`/` 筆劃碼），**已還原原裝輕鬆字頻順序** |
+| [data/ez75-main.txt.gz](../data/ez75-main.txt.gz) | **265,811 筆**（檔頭含授權與修改聲明） | 主字典（單字、詞組、符號、`\` 詞音詞組、`/` 筆劃碼），**已還原原裝輕鬆字頻順序** |
 | [data/ez75-zhuyin.txt.gz](../data/ez75-zhuyin.txt.gz) | **37,377 筆**（含標頭 37,380 行） | 單字大千式注音反查字典（全為 `\` 開頭編碼，如 `\,4 誒`、`\-3 爾`） |
 | [data/ez75-modern-extra.txt](../data/ez75-modern-extra.txt) | **155 詞 / 193 筆** | 台灣現代詞彙、現行行政區與標點補充清單 |
 
@@ -27,7 +27,7 @@ Length=6
 ```
 
 - 編碼與詞條以單一空白（`0x20`）分隔：`<code> <word>`，UTF-8 編碼。
-- 前兩行為 metadata（`KeyCode=...` 與 `Length=6`），第三行為 `[Data]`。
+- `[Data]` 之前允許以 `#` 開頭的註解聲明行（編譯器 [tools/build_ezdict.py](../tools/build_ezdict.py) 會自動略過），並包含兩行 metadata（`KeyCode=...` 與 `Length=6`）及 `[Data]` 標記。
 
 ---
 
