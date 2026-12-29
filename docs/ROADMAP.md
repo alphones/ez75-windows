@@ -7,7 +7,7 @@
 ## M0：字典編譯器、無頭狀態機與核心測試（不碰 COM / UI）
 
 ### 交付項目
-1. `tools/build_ezdict.py`（或 C++ `ezdict_compiler`）：將 [data/ez75-main.txt.gz](data/ez75-main.txt.gz) 與 [data/ez75-zhuyin.txt.gz](data/ez75-zhuyin.txt.gz) 編譯為 `ez75-main.ezdict` 與 `ez75-zhuyin.ezdict`。
+1. `tools/build_ezdict.py`（或 C++ `ezdict_compiler`）：將 [data/ez75-main.txt.gz](../data/ez75-main.txt.gz) 與 [data/ez75-zhuyin.txt.gz](../data/ez75-zhuyin.txt.gz) 編譯為 `ez75-main.ezdict` 與 `ez75-zhuyin.ezdict`。
 2. `core/ezdict.h / .cpp`：跨平台唯讀檔案映射載入器（Windows 使用 `CreateFileMappingW` / `MapViewOfFile`，POSIX 測試可使用 `mmap` 或檔案緩衝）。
 3. `core/ezengine_core.h / .cpp`：抽離自 `ez75-fcitx5` 的 `EzCoreEngine`（完整實作 `IDLE` / `CODING` / `SHOWING` / `ENGLISH` 四態、10 項設定、延遲載入注音、動態以詞定字、字根提示）。
 4. `tests/test_dict.cpp` 與 `tests/test_engine.cpp`。
@@ -71,7 +71,7 @@
    - 自動安裝字典與兩套架構 DLL
    - 自動處理舊版 DLL 佔用重新命名升級
    - 提供完整解除安裝（保留 `%LOCALAPPDATA%\Ez75\ez75-learning.tsv`）
-3. 產出可發佈安裝檔與 `SHA256SUMS`。
+3. 產出可發佈安裝檔、免安裝壓縮檔與 `SHA256SUMS`，並於推送 `v*` tag 時自動發佈至 [GitHub Releases](https://github.com/alphones/ez75-windows/releases)。
 
 ### 驗收標準
 - 於乾淨的 Windows 10（22H2）與 Windows 11（24H2）虛擬機實測「安裝 → 打字／選字／學詞 → 升級覆蓋安裝 → 解除安裝」全程無報錯且無需強迫重新開機（或提示明確）。

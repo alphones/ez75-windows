@@ -10,3 +10,6 @@
 - [setup_appcontainer_acl.ps1](setup_appcontainer_acl.ps1)：設定 `ALL APPLICATION PACKAGES`（`S-1-15-2-1`）讀取字典與讀寫使用者資料目錄權限（支援 Edge、Windows Terminal、UWP）
 - [build_release.ps1](build_release.ps1)：一鍵建置雙架構（x64 + x86）、執行 7/7 CTest、打包 Portable ZIP、編譯 Inno Setup 安裝檔並產生 `SHA256SUMS`
 - `installer/ez75-setup.iss`：Inno Setup 6 雙架構安裝腳本（含舊版鎖定 DLL 改名升級、延遲刪除、保留使用者學詞檔與自動註冊 `regsvr32`）
+
+## 自動發佈與下載
+推送 `v*` tag 時，`.github/workflows/windows-ci.yml` 會自動執行 `build_release.ps1` 並將 `Ez75-2027-Setup-*.exe`、`Ez75-2027-Portable-*-win.zip` 與 `SHA256SUMS` 發佈至 [GitHub Releases](https://github.com/alphones/ez75-windows/releases)。

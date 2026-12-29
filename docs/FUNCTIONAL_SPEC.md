@@ -140,7 +140,7 @@ stateDiagram-v2
 
 ### 4.2 去重與五層排序（`EzLearningStore::sortCandidates`）
 
-已實作於 [core/ezlearning.cpp](core/ezlearning.cpp)，Windows 端直接呼叫即可：
+已實作於 [core/ezlearning.cpp](../core/ezlearning.cpp)，Windows 端直接呼叫即可：
 
 1. **候選去重**：依 `word` 去重（保留較高優先旗標與較小 `dictIndex`）。
 2. **當 `LearningMode == Off`**：依 `(flagPriority ASC, dictIndex ASC)` 排序，完全維持原裝字頻順序。
@@ -182,7 +182,7 @@ stateDiagram-v2
   - `Off`（預設）：不顯示。
   - `ReverseLookup`：僅在 `code_.size() > 1 && code_[0] == '\\'`（注音反查）時顯示。
   - `Always`：所有候選狀態皆顯示目前高亮候選字的拆碼。
-- **顯示格式**（由 [core/ezradical.cpp](core/ezradical.cpp) 的 `formatRadicalHint` 產生）：
+- **顯示格式**（由 [core/ezradical.cpp](../core/ezradical.cpp) 的 `formatRadicalHint` 產生）：
   - **單字**：`<字根中文> <編碼>`（例如 `雨Ｌ 6'`）。
   - **多字詞**（最多取前 4 個 CJK 字元）：`<字1><碼1> <字2><碼2> ...`（例如 `電6' 腦bw`）。
 - 反向查碼規則（`lookupCharCode(singleChar)`）：僅採非 `\` 開頭且長度 ≤ 4 的主字典編碼，並進行快取。

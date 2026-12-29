@@ -6,6 +6,18 @@
 
 ---
 
+## 下載與安裝（GitHub Releases）
+
+- **最新版本**：[GitHub Releases（最新版本）](https://github.com/alphones/ez75-windows/releases/latest)
+- **所有版本**：[所有版本列表](https://github.com/alphones/ez75-windows/releases)
+
+每個 Release 提供以下三個檔案：
+- `Ez75-2027-Setup-<版本>.exe`（推薦）：Windows 10/11 雙架構（x64 + x86）安裝程式，自動註冊輸入法並設定 AppContainer 權限；升級可直接覆蓋安裝並保留個人學詞檔（`%LOCALAPPDATA%\Ez75\ez75-learning.tsv`）。
+- `Ez75-2027-Portable-<版本>-win.zip`：免安裝壓縮檔（含 x64/x86 DLL、字典、`ezsettings.exe` 與 `setup_appcontainer_acl.ps1`）。
+- `SHA256SUMS`：SHA-256 校驗清單（可於 PowerShell 執行 `Get-FileHash Ez75-2027-Setup-*.exe -Algorithm SHA256` 比對）。
+
+---
+
 ## 目標平台與功能對齊
 
 - **目標系統**：Windows 10 / Windows 11（同時提供 **x64** 與 **x86 WOW64** TSF COM DLL，支援傳統 Win32、Electron、Chromium 與 UWP / AppContainer 應用程式）。
@@ -16,7 +28,7 @@
   - `\` 開頭大千式注音單字反查（37,377 筆注音對照，延遲載入）
   - 大寫字母臨時英文混打模式（`GitHub` / `VSCode` 不必切換中英）
   - 可選式字根反查提示（`Off` 預設 / `ReverseLookup` / `Always`）
-  - 完整 10 項使用者設定＋Windows `ToggleKey`、跨平台相容 `ez75-learning.tsv` 匯入／匯出
+  - 完整 10 項使用者設定＋Windows `ToggleKey`（支援左 `Shift` 單擊切換中／英與工作列 `中／英` 狀態指示）、跨平台相容 `ez75-learning.tsv` 匯入／匯出
 
 ---
 
@@ -78,6 +90,8 @@ powershell -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -Version 1.0.
 - `Ez75-2027-Setup-1.0.0.exe`（Inno Setup 6 雙架構安裝程式）
 - `Ez75-2027-Portable-1.0.0-win.zip`（免安裝封裝包）
 - `SHA256SUMS`（SHA-256 校驗清單）
+
+推送 `v*` tag（例如 `git tag -a v1.0.1 -m "Release v1.0.1" && git push origin v1.0.1`）會自動觸發 `.github/workflows/windows-ci.yml` 執行雙架構建置、測試與封裝，並自動發佈至 [GitHub Releases](https://github.com/alphones/ez75-windows/releases)。
 
 ---
 

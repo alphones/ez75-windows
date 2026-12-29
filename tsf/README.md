@@ -15,7 +15,7 @@
 - `composition.h` / `composition.cpp`：`ITfEditSession`（Sync→Async fallback）、組字起迄、上屏與 `GetTextExt` 游標定位
 - `window_layout.h` / `window_layout.cpp`：Per-Monitor DPI 查詢、螢幕邊界翻轉與副螢幕負座標 clamping
 - `candidate_window.h` / `candidate_window.cpp`：Direct2D / DirectWrite 無焦點懸浮候選窗（淺／深色主題、圓角、hover 與滑鼠點擊選字）
-- `lang_bar.h` / `lang_bar.cpp`：`ITfLangBarItemButton` 語言列圖示（`輕`/`英` 狀態與右鍵「設定...」選單）
+- `lang_bar.h` / `lang_bar.cpp`：`ITfLangBarItemButton` 語言列圖示（`中`/`英` 狀態與右鍵「設定...」選單）
 - `config_store.h` / `config_store.cpp`：零外部依賴 JSON 設定存取（全部 10 項核心設定 + `ToggleKey`、熱重載）
 - `learning_sync.h` / `learning_sync.cpp`：Named Mutex、`FILETIME` 合併、`MoveFileExW` 原子替換與 AppContainer ACL 輔助
 - `text_service.h` / `text_service.cpp`：整合 `EzCoreEngine`、`CandidateWindow`、`EzLangBarButton`、`config_store` 與 `learning_sync`
