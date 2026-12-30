@@ -20,6 +20,8 @@ add_library(ezcore STATIC
     core/ezlearning.cpp
     core/ezradical.cpp
     core/ezdict.cpp
+    core/ezlm.cpp
+    core/ezdecoder.cpp
     core/ezengine_core.cpp
 )
 target_include_directories(ezcore PUBLIC
@@ -28,13 +30,15 @@ target_include_directories(ezcore PUBLIC
 
 enable_testing()
 
-# Compile .txt.gz dictionaries into memory-mapped .ezdict binaries
+# Compile .txt.gz dictionaries and LM into memory-mapped binaries
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(EZDICT_DIR "${CMAKE_CURRENT_BINARY_DIR}/data")
 set(EZDICT_MAIN "${EZDICT_DIR}/ez75-main.ezdict")
 set(EZDICT_ZHUYIN "${EZDICT_DIR}/ez75-zhuyin.ezdict")
+set(EZDICT_LM "${EZDICT_DIR}/ez75-lm.ezlm")
 set(EZDICT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezdict.py")
+set(EZLM_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezlm.py")
 
 add_custom_command(
     OUTPUT "${EZDICT_MAIN}"
@@ -58,7 +62,18 @@ add_custom_command(
     VERBATIM
 )
 
-add_custom_target(ezdict_data ALL DEPENDS "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
+add_custom_command(
+    OUTPUT "${EZDICT_LM}"
+    COMMAND "${Python3_EXECUTABLE}" "${EZLM_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-lm.txt.gz"
+            "${EZDICT_LM}"
+    DEPENDS "${EZLM_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-lm.txt.gz"
+    COMMENT "Compiling ez75-lm.ezlm"
+    VERBATIM
+)
+
+add_custom_target(ezdict_data ALL DEPENDS "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}" "${EZDICT_LM}")
 
 macro(add_ez_test name source)
     add_executable(${name} ${source})
@@ -79,9 +94,17 @@ add_ez_test(test_dict tests/test_dict.cpp)
 add_dependencies(test_dict ezdict_data)
 add_test(NAME test_dict COMMAND test_dict "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
 
+add_ez_test(test_lm tests/test_lm.cpp)
+add_dependencies(test_lm ezdict_data)
+add_test(NAME test_lm COMMAND test_lm "${EZDICT_LM}")
+
 add_ez_test(test_engine tests/test_engine.cpp)
 add_dependencies(test_engine ezdict_data)
 add_test(NAME test_engine COMMAND test_engine "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}")
+
+add_ez_test(test_sentence tests/test_sentence.cpp)
+add_dependencies(test_sentence ezdict_data)
+add_test(NAME test_sentence COMMAND test_sentence "${EZDICT_MAIN}" "${EZDICT_ZHUYIN}" "${EZDICT_LM}")
 
 # Windows TSF COM DLL & verification test
 if (WIN32)

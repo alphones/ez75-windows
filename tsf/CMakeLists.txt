@@ -111,7 +111,10 @@ add_custom_command(TARGET eztsf POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${EZDICT_ZHUYIN}"
             "$<TARGET_FILE_DIR:eztsf>/data/ez75-zhuyin.ezdict"
-    COMMENT "Copying compiled .ezdict files next to eztsf.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${EZDICT_LM}"
+            "$<TARGET_FILE_DIR:eztsf>/data/ez75-lm.ezlm"
+    COMMENT "Copying compiled .ezdict and .ezlm files next to eztsf.dll"
 )
 
 add_executable(ezsettings WIN32

@@ -24,7 +24,10 @@ namespace ez75 {
 namespace {
 
 constexpr char kMagic[8] = {'E', 'Z', '7', '5', 'D', 'I', 'C', 'T'};
-constexpr uint32_t kFormatVersion = 1;
+constexpr uint32_t kFormatVersionV1 = 1;
+constexpr uint32_t kFormatVersionV2 = 2;
+constexpr uint32_t kFullCodeBit = 0x80000000u;
+constexpr uint32_t kOriginalIndexMask = 0x7FFFFFFFu;
 
 bool checkRange(uint64_t fileSize, uint64_t offset, uint64_t count,
                 uint64_t elemSize) {
@@ -120,6 +123,7 @@ EzDictionary::EzDictionary(EzDictionary &&other) noexcept
       fileSize_(other.fileSize_),
       fileHandle_(other.fileHandle_),
       mappingHandle_(other.mappingHandle_),
+      formatVersion_(other.formatVersion_),
       maxCodeLen_(other.maxCodeLen_),
       codeCount_(other.codeCount_),
       entryCount_(other.entryCount_),
@@ -153,6 +157,7 @@ EzDictionary &EzDictionary::operator=(EzDictionary &&other) noexcept {
         fileSize_ = other.fileSize_;
         fileHandle_ = other.fileHandle_;
         mappingHandle_ = other.mappingHandle_;
+        formatVersion_ = other.formatVersion_;
         maxCodeLen_ = other.maxCodeLen_;
         std::memcpy(keyCodeBitmap_, other.keyCodeBitmap_,
                     sizeof(keyCodeBitmap_));
@@ -206,6 +211,7 @@ void EzDictionary::close() {
     mappingHandle_ = nullptr;
 #endif
     fileSize_ = 0;
+    formatVersion_ = 1;
     maxCodeLen_ = 6;
     std::memset(keyCodeBitmap_, 0, sizeof(keyCodeBitmap_));
     codeCount_ = 0;
@@ -283,7 +289,7 @@ bool EzDictionary::open(const std::string &utf8Path) {
     std::memcpy(&hdr, base_, sizeof(hdr));
 
     if (std::memcmp(hdr.magic, kMagic, sizeof(kMagic)) != 0 ||
-        hdr.version != kFormatVersion) {
+        (hdr.version != kFormatVersionV1 && hdr.version != kFormatVersionV2)) {
         close();
         return false;
     }
@@ -307,6 +313,7 @@ bool EzDictionary::open(const std::string &utf8Path) {
         return false;
     }
 
+    formatVersion_ = hdr.version;
     maxCodeLen_ = hdr.maxCodeLen;
     std::memcpy(keyCodeBitmap_, hdr.keyCodeBitmap, sizeof(keyCodeBitmap_));
     codeCount_ = hdr.codeCount;
@@ -398,10 +405,13 @@ void EzDictionary::matchExact(std::string_view code,
         out.reserve(out.size() + entry->entryCount);
         const std::string codeStr(code);
         const uint32_t first = entry->firstEntryIdx;
+        const bool isV2 = (formatVersion_ >= kFormatVersionV2);
         for (uint32_t i = 0; i < entry->entryCount; ++i) {
             const EzWordEntry &w = wordEntries_[first + i];
+            const uint32_t origIdx =
+                isV2 ? (w.originalIndex & kOriginalIndexMask) : w.originalIndex;
             out.push_back({codeStr, std::string(getString(w.wordStrOffset)),
-                           w.originalIndex + indexOffset, dictFlagPriority});
+                           origIdx + indexOffset, dictFlagPriority});
         }
     }
 
@@ -415,6 +425,45 @@ void EzDictionary::matchExact(std::string_view code,
                                entryCount_ + indexOffset +
                                    static_cast<uint32_t>(i),
                                1});
+            }
+        }
+    }
+}
+
+void EzDictionary::matchExactFullCode(std::string_view code,
+                                      std::vector<CandidateRankItem> &out,
+                                      uint32_t indexOffset,
+                                      int dictFlagPriority,
+                                      bool includeOverlay) const {
+    if (const EzCodeIndexEntry *entry = findCodeEntry(code)) {
+        out.reserve(out.size() + entry->entryCount);
+        const std::string codeStr(code);
+        const uint32_t first = entry->firstEntryIdx;
+        const bool isV2 = (formatVersion_ >= kFormatVersionV2);
+        for (uint32_t i = 0; i < entry->entryCount; ++i) {
+            const EzWordEntry &w = wordEntries_[first + i];
+            if (isV2 && (w.originalIndex & kFullCodeBit) == 0) {
+                continue;
+            }
+            const uint32_t origIdx =
+                isV2 ? (w.originalIndex & kOriginalIndexMask) : w.originalIndex;
+            out.push_back({codeStr, std::string(getString(w.wordStrOffset)),
+                           origIdx + indexOffset, dictFlagPriority});
+        }
+    }
+
+    if (includeOverlay && !autoOverlay_.empty() && code.size() <= 4) {
+        auto oit = autoOverlay_.find(std::string(code));
+        if (oit != autoOverlay_.end()) {
+            const std::string &codeStr = oit->first;
+            const auto &words = oit->second;
+            for (size_t i = 0; i < words.size(); ++i) {
+                if (utf8CharCount(words[i]) == 2) {
+                    out.push_back({codeStr, words[i],
+                                   entryCount_ + indexOffset +
+                                       static_cast<uint32_t>(i),
+                                   1});
+                }
             }
         }
     }

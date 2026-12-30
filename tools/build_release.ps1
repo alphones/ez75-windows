@@ -109,6 +109,7 @@ Copy-Item -Force (Join-Path $Build64 "tsf\Release\ezsettings.exe") (Join-Path $S
 Copy-Item -Force (Join-Path $Build64 "tsf\ez75.ico") (Join-Path $StageDir "ez75.ico")
 Copy-Item -Force (Join-Path $Build64 "tsf\Release\data\ez75-main.ezdict") (Join-Path $StageDir "data\ez75-main.ezdict")
 Copy-Item -Force (Join-Path $Build64 "tsf\Release\data\ez75-zhuyin.ezdict") (Join-Path $StageDir "data\ez75-zhuyin.ezdict")
+Copy-Item -Force (Join-Path $Build64 "tsf\Release\data\ez75-lm.ezlm") (Join-Path $StageDir "data\ez75-lm.ezlm")
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE") (Join-Path $StageDir "LICENSE")
 Copy-Item -Force (Join-Path $RepoRoot "ezphrase.txt") (Join-Path $StageDir "ezphrase.txt")
 Copy-Item -Force (Join-Path $RepoRoot "NOTICE.md") (Join-Path $StageDir "NOTICE.md")
@@ -140,7 +141,8 @@ $hashTargets = @(
     @{ Label = "x86/eztsf.dll"; Path = (Join-Path $StageDir "x86\eztsf.dll") },
     @{ Label = "ezsettings.exe"; Path = (Join-Path $StageDir "ezsettings.exe") },
     @{ Label = "data/ez75-main.ezdict"; Path = (Join-Path $StageDir "data\ez75-main.ezdict") },
-    @{ Label = "data/ez75-zhuyin.ezdict"; Path = (Join-Path $StageDir "data\ez75-zhuyin.ezdict") }
+    @{ Label = "data/ez75-zhuyin.ezdict"; Path = (Join-Path $StageDir "data\ez75-zhuyin.ezdict") },
+    @{ Label = "data/ez75-lm.ezlm"; Path = (Join-Path $StageDir "data\ez75-lm.ezlm") }
 )
 if ($SetupExe -and (Test-Path -LiteralPath $SetupExe)) {
     $hashTargets = @(@{ Label = "Ez75-2027-Setup-$Version.exe"; Path = $SetupExe }) + $hashTargets

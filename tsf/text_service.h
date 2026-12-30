@@ -11,6 +11,7 @@
 #include <msctf.h>
 
 #include "candidate_window.h"
+#include "composition.h"
 #include "config_store.h"
 #include "ezengine_core.h"
 #include "key_translator.h"
@@ -112,7 +113,7 @@ private:
 
     ITfComposition *composition_ = nullptr;
     ITfContext *activeContext_ = nullptr;
-    TfGuidAtom inputDisplayAttrAtom_ = TF_INVALID_GUIDATOM;
+    DisplayAttrAtoms displayAttrs_{};
 
     std::unique_ptr<CandidateWindow> candidateWindow_;
     EzLangBarButton *langBarButton_ = nullptr;

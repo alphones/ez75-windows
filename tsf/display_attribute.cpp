@@ -11,21 +11,50 @@ namespace ez75::tsf {
 
 namespace {
 
-TF_DISPLAYATTRIBUTE defaultInputDisplayAttribute() {
+constexpr ULONG kAttrCount = 3;
+
+DisplayAttrKind kindFromIndex(ULONG idx) {
+    switch (idx) {
+    case 1:
+        return DisplayAttrKind::Converted;
+    case 2:
+        return DisplayAttrKind::Target;
+    case 0:
+    default:
+        return DisplayAttrKind::Input;
+    }
+}
+
+TF_DISPLAYATTRIBUTE defaultDisplayAttribute(DisplayAttrKind kind) {
     TF_DISPLAYATTRIBUTE da{};
     da.crText.type = TF_CT_NONE;
     da.crBk.type = TF_CT_NONE;
-    da.lsStyle = TF_LS_DOT;
-    da.fBoldLine = FALSE;
     da.crLine.type = TF_CT_NONE;
-    da.bAttr = TF_ATTR_INPUT;
+    switch (kind) {
+    case DisplayAttrKind::Converted:
+        da.lsStyle = TF_LS_DOT;
+        da.fBoldLine = FALSE;
+        da.bAttr = TF_ATTR_CONVERTED;
+        break;
+    case DisplayAttrKind::Target:
+        da.lsStyle = TF_LS_SOLID;
+        da.fBoldLine = TRUE;
+        da.bAttr = TF_ATTR_TARGET_CONVERTED;
+        break;
+    case DisplayAttrKind::Input:
+    default:
+        da.lsStyle = TF_LS_DOT;
+        da.fBoldLine = FALSE;
+        da.bAttr = TF_ATTR_INPUT;
+        break;
+    }
     return da;
 }
 
 } // namespace
 
-EzDisplayAttributeInfo::EzDisplayAttributeInfo()
-    : attr_(defaultInputDisplayAttribute()) {
+EzDisplayAttributeInfo::EzDisplayAttributeInfo(DisplayAttrKind kind)
+    : kind_(kind), attr_(defaultDisplayAttribute(kind)) {
     DllAddRef();
 }
 
@@ -63,7 +92,18 @@ STDMETHODIMP EzDisplayAttributeInfo::GetGUID(GUID *pguid) {
     if (pguid == nullptr) {
         return E_INVALIDARG;
     }
-    *pguid = GUID_Ez75DisplayAttributeInput;
+    switch (kind_) {
+    case DisplayAttrKind::Converted:
+        *pguid = GUID_Ez75DisplayAttributeConverted;
+        break;
+    case DisplayAttrKind::Target:
+        *pguid = GUID_Ez75DisplayAttributeTarget;
+        break;
+    case DisplayAttrKind::Input:
+    default:
+        *pguid = GUID_Ez75DisplayAttributeInput;
+        break;
+    }
     return S_OK;
 }
 
@@ -71,7 +111,13 @@ STDMETHODIMP EzDisplayAttributeInfo::GetDescription(BSTR *pbstrDesc) {
     if (pbstrDesc == nullptr) {
         return E_INVALIDARG;
     }
-    *pbstrDesc = SysAllocString(L"Ez75 Input Composition");
+    const wchar_t *desc = L"Ez75 Input Composition";
+    if (kind_ == DisplayAttrKind::Converted) {
+        desc = L"Ez75 Converted Segment";
+    } else if (kind_ == DisplayAttrKind::Target) {
+        desc = L"Ez75 Target Segment";
+    }
+    *pbstrDesc = SysAllocString(desc);
     return (*pbstrDesc != nullptr) ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -94,7 +140,7 @@ EzDisplayAttributeInfo::SetAttributeInfo(const TF_DISPLAYATTRIBUTE *pda) {
 }
 
 STDMETHODIMP EzDisplayAttributeInfo::Reset() {
-    attr_ = defaultInputDisplayAttribute();
+    attr_ = defaultDisplayAttribute(kind_);
     return S_OK;
 }
 
@@ -158,14 +204,21 @@ STDMETHODIMP EzEnumDisplayAttributeInfo::Next(ULONG ulCount,
         return E_INVALIDARG;
     }
 
-    if (index_ == 0 && ulCount > 0) {
-        auto *info = new (std::nothrow) EzDisplayAttributeInfo();
+    while (fetched < ulCount && index_ < kAttrCount) {
+        auto *info =
+            new (std::nothrow) EzDisplayAttributeInfo(kindFromIndex(index_));
         if (info == nullptr) {
+            for (ULONG i = 0; i < fetched; ++i) {
+                rgInfo[i]->Release();
+                rgInfo[i] = nullptr;
+            }
+            if (pcFetched != nullptr) {
+                *pcFetched = 0;
+            }
             return E_OUTOFMEMORY;
         }
-        rgInfo[0] = info;
+        rgInfo[fetched++] = info;
         ++index_;
-        fetched = 1;
     }
 
     if (pcFetched != nullptr) {
@@ -180,9 +233,10 @@ STDMETHODIMP EzEnumDisplayAttributeInfo::Reset() {
 }
 
 STDMETHODIMP EzEnumDisplayAttributeInfo::Skip(ULONG ulCount) {
-    if (index_ + ulCount >= 1) {
-        index_ = 1;
-        return (ulCount == 1 && index_ == 1) ? S_OK : S_FALSE;
+    if (index_ + ulCount >= kAttrCount) {
+        const bool exact = (index_ + ulCount == kAttrCount);
+        index_ = kAttrCount;
+        return exact ? S_OK : S_FALSE;
     }
     index_ += ulCount;
     return S_OK;

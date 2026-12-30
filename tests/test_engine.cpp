@@ -14,10 +14,23 @@ using ez75::EzMode;
 using ez75::LearningOrder;
 using ez75::normalizeApostrophe;
 using ez75::RadicalHintMode;
+using ez75::SentenceMode;
 using ez75::utf8CharAt;
 using ez75::utf8CharCount;
 
 namespace {
+
+bool initClassic(EzCoreEngine &eng, const std::string &mainPath,
+                 const std::string &zhuyinPath,
+                 const std::string &learningPath = "") {
+    if (!eng.init(mainPath, zhuyinPath, learningPath)) {
+        return false;
+    }
+    EzConfigData cfg = eng.config();
+    cfg.sentenceMode = SentenceMode::Off;
+    eng.setConfig(cfg);
+    return true;
+}
 
 EzKeyEvent keyChar(uint32_t cp, bool shift = false, bool ctrl = false,
                    bool alt = false, bool win = false) {
@@ -58,7 +71,7 @@ void typeCode(EzCoreEngine &eng, const std::string &code) {
 void testBasicFlowAndApostrophe(const std::string &mainPath,
                                 const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
     assert(!eng.isZhuyinLoaded());
     assert(eng.config().radicalHintMode == RadicalHintMode::Off);
     assert(eng.config().pageSize == 10);
@@ -104,7 +117,7 @@ void testBasicFlowAndApostrophe(const std::string &mainPath,
 void testTempEnglishMode(const std::string &mainPath,
                          const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
 
     auto r = eng.handleKeyEvent(keyChar('G'));
     assert(r.handled && r.ui.mode == EzMode::ENGLISH);
@@ -148,7 +161,7 @@ void testTempEnglishMode(const std::string &mainPath,
 void testPaginationNavigationAndCommitOnNext(const std::string &mainPath,
                                              const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
     EzConfigData cfg = eng.config();
     cfg.pageSize = 3;
     cfg.learningMode = LearningOrder::Off;
@@ -232,7 +245,7 @@ void testPaginationNavigationAndCommitOnNext(const std::string &mainPath,
 void testLivePreviewAndNoMatchHint(const std::string &mainPath,
                                    const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
     EzConfigData cfg = eng.config();
     cfg.livePreview = true;
     cfg.showNoMatchHint = true;
@@ -265,7 +278,7 @@ void testLivePreviewAndNoMatchHint(const std::string &mainPath,
 void testZhuyinLazyLoadAndRadicalHints(const std::string &mainPath,
                                        const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
     assert(!eng.isZhuyinLoaded());
 
     // Normal lookup does NOT load zhuyin
@@ -332,7 +345,7 @@ void testDynamicPhraseSlicingFallback(const std::string &mainPath,
     dict.matchExact("om,j2", exact);
     if (exact.empty()) {
         EzCoreEngine eng;
-        assert(eng.init(mainPath, zhuyinPath));
+        assert(initClassic(eng, mainPath, zhuyinPath));
         typeCode(eng, "om,j2");
         auto r = eng.handleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space));
         assert(r.ui.mode == EzMode::SHOWING);
@@ -399,7 +412,7 @@ void testLearningBigramAutoPhraseAndPersistence(
 
     {
         EzCoreEngine eng;
-        assert(eng.init(mainPath, zhuyinPath, tsvPath.u8string()));
+        assert(initClassic(eng, mainPath, zhuyinPath, tsvPath.u8string()));
 
         // MRU test on bw: select 2nd candidate "幅" -> next query puts 幅 first
         selectWord(eng, "bw", "幅");
@@ -438,7 +451,7 @@ void testLearningBigramAutoPhraseAndPersistence(
     // Reload in a brand-new engine and verify persistence
     {
         EzCoreEngine eng2;
-        assert(eng2.init(mainPath, zhuyinPath, tsvPath.u8string()));
+        assert(initClassic(eng2, mainPath, zhuyinPath, tsvPath.u8string()));
         typeCode(eng2, phraseCode);
         auto rReload =
             eng2.handleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space));
@@ -452,7 +465,7 @@ void testLearningBigramAutoPhraseAndPersistence(
 void testWillHandleKeyEventParity(const std::string &mainPath,
                                   const std::string &zhuyinPath) {
     EzCoreEngine eng;
-    assert(eng.init(mainPath, zhuyinPath));
+    assert(initClassic(eng, mainPath, zhuyinPath));
 
     // IDLE
     assert(eng.mode() == EzMode::IDLE);

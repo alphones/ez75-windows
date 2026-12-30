@@ -45,6 +45,7 @@ Source: "{#StageDir}\x64\eztsf.dll"; DestDir: "{app}\x64"; Flags: ignoreversion 
 Source: "{#StageDir}\x86\eztsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\data\ez75-main.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\data\ez75-zhuyin.ezdict"; DestDir: "{app}\data"; Flags: ignoreversion restartreplace
+Source: "{#StageDir}\data\ez75-lm.ezlm"; DestDir: "{app}\data"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\ezsettings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "{#StageDir}\ez75.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -101,6 +102,7 @@ begin
     RotateLockedFile(ExpandConstant('{app}\x86\eztsf.dll'));
     RotateLockedFile(ExpandConstant('{app}\data\ez75-main.ezdict'));
     RotateLockedFile(ExpandConstant('{app}\data\ez75-zhuyin.ezdict'));
+    RotateLockedFile(ExpandConstant('{app}\data\ez75-lm.ezlm'));
     RotateLockedFile(ExpandConstant('{app}\ezsettings.exe'));
   end
   else if CurStep = ssPostInstall then

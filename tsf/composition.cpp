@@ -264,7 +264,7 @@ HRESULT terminateCompositionInEditSession(TfEditCookie ec, ITfContext *pic,
 HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
                                         ITfCompositionSink *compSink,
                                         ITfComposition **ppComposition,
-                                        TfGuidAtom displayAttrAtom,
+                                        const DisplayAttrAtoms &displayAttrs,
                                         const EzProcessResult &result,
                                         RECT *outCaretRect,
                                         bool *outHasCaretRect) {
@@ -298,15 +298,93 @@ HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
 
     // 2. Update or clear active preedit composition
     if (!result.ui.preeditUtf8.empty()) {
-        const std::wstring preeditW = utf8ToWide(result.ui.preeditUtf8);
+        std::wstring preeditW;
+        if (!result.ui.preeditSegments.empty()) {
+            for (const auto &seg : result.ui.preeditSegments) {
+                preeditW += utf8ToWide(seg.textUtf8);
+            }
+        } else {
+            preeditW = utf8ToWide(result.ui.preeditUtf8);
+        }
+
         if (ensureCompositionStarted(ec, pic, compSink, ppComposition)) {
             ITfRange *range = nullptr;
             if (SUCCEEDED((*ppComposition)->GetRange(&range)) &&
                 range != nullptr) {
                 range->SetText(ec, 0, preeditW.c_str(),
                                static_cast<LONG>(preeditW.size()));
-                setRangeDisplayAttribute(ec, pic, range, displayAttrAtom);
-                setSelectionAtRangeEnd(ec, pic, range);
+
+                if (!result.ui.preeditSegments.empty()) {
+                    size_t utf16Pos = 0;
+                    for (const auto &seg : result.ui.preeditSegments) {
+                        const size_t segLen = utf8ToWide(seg.textUtf8).size();
+                        if (segLen > 0) {
+                            ITfRange *segRange = nullptr;
+                            if (SUCCEEDED(range->Clone(&segRange)) &&
+                                segRange != nullptr) {
+                                segRange->Collapse(ec, TF_ANCHOR_START);
+                                LONG shifted = 0;
+                                segRange->ShiftEnd(
+                                    ec, static_cast<LONG>(utf16Pos + segLen),
+                                    &shifted, nullptr);
+                                if (utf16Pos > 0) {
+                                    segRange->ShiftStart(
+                                        ec, static_cast<LONG>(utf16Pos),
+                                        &shifted, nullptr);
+                                }
+                                TfGuidAtom atom = displayAttrs.input;
+                                if (seg.kind == PreeditSegmentKind::Target) {
+                                    atom = displayAttrs.target;
+                                } else if (seg.kind ==
+                                               PreeditSegmentKind::Converted ||
+                                           seg.kind ==
+                                               PreeditSegmentKind::Locked) {
+                                    atom = displayAttrs.converted;
+                                }
+                                setRangeDisplayAttribute(ec, pic, segRange,
+                                                         atom);
+                                segRange->Release();
+                            }
+                            utf16Pos += segLen;
+                        }
+                    }
+                } else {
+                    setRangeDisplayAttribute(ec, pic, range,
+                                             displayAttrs.input);
+                }
+
+                // Position caret inside composition when requested
+                bool caretPlaced = false;
+                if (result.ui.preeditCaretUtf8Offset != std::string::npos &&
+                    result.ui.preeditCaretUtf8Offset <=
+                        result.ui.preeditUtf8.size()) {
+                    const size_t caretUtf16 =
+                        utf8ToWide(result.ui.preeditUtf8.substr(
+                                       0, result.ui.preeditCaretUtf8Offset))
+                            .size();
+                    ITfRange *caretRange = nullptr;
+                    if (SUCCEEDED(range->Clone(&caretRange)) &&
+                        caretRange != nullptr) {
+                        caretRange->Collapse(ec, TF_ANCHOR_START);
+                        if (caretUtf16 > 0) {
+                            LONG shifted = 0;
+                            caretRange->ShiftEnd(
+                                ec, static_cast<LONG>(caretUtf16), &shifted,
+                                nullptr);
+                            caretRange->Collapse(ec, TF_ANCHOR_END);
+                        }
+                        TF_SELECTION sel{};
+                        sel.range = caretRange;
+                        sel.style.ase = TF_AE_NONE;
+                        sel.style.fInterimChar = FALSE;
+                        pic->SetSelection(ec, 1, &sel);
+                        caretRange->Release();
+                        caretPlaced = true;
+                    }
+                }
+                if (!caretPlaced) {
+                    setSelectionAtRangeEnd(ec, pic, range);
+                }
                 range->Release();
             }
         }

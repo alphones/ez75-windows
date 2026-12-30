@@ -77,6 +77,11 @@ public:
                     uint32_t indexOffset = 0, int dictFlagPriority = 2,
                     bool includeOverlay = true) const;
 
+    void matchExactFullCode(std::string_view code,
+                            std::vector<CandidateRankItem> &out,
+                            uint32_t indexOffset = 0, int dictFlagPriority = 2,
+                            bool includeOverlay = true) const;
+
     std::string lookupCharCode(std::string_view singleCharUtf8) const;
 
     void clearAutoPhrases();
@@ -94,6 +99,7 @@ private:
     void *fileHandle_ = nullptr;
     void *mappingHandle_ = nullptr;
 
+    uint32_t formatVersion_ = 1;
     uint32_t maxCodeLen_ = 6;
     uint8_t keyCodeBitmap_[16]{};
     uint32_t codeCount_ = 0;

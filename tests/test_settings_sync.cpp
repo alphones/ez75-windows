@@ -13,6 +13,7 @@ using ez75::CommittedAtom;
 using ez75::EzLearningStore;
 using ez75::LearningOrder;
 using ez75::RadicalHintMode;
+using ez75::SentenceMode;
 using ez75::tsf::EzWindowsSettings;
 using ez75::tsf::loadSettings;
 using ez75::tsf::reloadSettingsIfChanged;
@@ -44,6 +45,7 @@ void testSettingsRoundTripAndClamping() {
     assert(def.core.autoPhraseThreshold == 2);
     assert(def.core.tempEnglishMode);
     assert(def.core.radicalHintMode == RadicalHintMode::Off);
+    assert(def.core.sentenceMode == SentenceMode::SpacedSentence);
     assert(def.toggleKey == ToggleKeyMode::Both);
 
     // Save non-default values
@@ -58,6 +60,7 @@ void testSettingsRoundTripAndClamping() {
     custom.core.autoPhraseThreshold = 4;
     custom.core.tempEnglishMode = false;
     custom.core.radicalHintMode = RadicalHintMode::Always;
+    custom.core.sentenceMode = SentenceMode::ContinuousStream;
     custom.toggleKey = ToggleKeyMode::CtrlSpace;
 
     assert(saveSettings(path, custom, &mtime));
@@ -75,6 +78,7 @@ void testSettingsRoundTripAndClamping() {
     assert(loaded.core.autoPhraseThreshold == 4);
     assert(!loaded.core.tempEnglishMode);
     assert(loaded.core.radicalHintMode == RadicalHintMode::Always);
+    assert(loaded.core.sentenceMode == SentenceMode::ContinuousStream);
     assert(loaded.toggleKey == ToggleKeyMode::CtrlSpace);
 
     // Same timestamp -> reloadSettingsIfChanged returns false

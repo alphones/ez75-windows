@@ -1,8 +1,10 @@
 #ifndef EZENGINE_CORE_H
 #define EZENGINE_CORE_H
 
+#include "ezdecoder.h"
 #include "ezdict.h"
 #include "ezlearning.h"
+#include "ezlm.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,9 +15,18 @@
 
 namespace ez75 {
 
-enum class EzMode { IDLE, CODING, SHOWING, ENGLISH };
+enum class EzMode { IDLE, CODING, SHOWING, ENGLISH, SENTENCE };
 
 enum class RadicalHintMode { Off, ReverseLookup, Always };
+
+enum class SentenceMode { Off, SpacedSentence, ContinuousStream };
+
+enum class PreeditSegmentKind { RawCoding, Converted, Target, Locked };
+
+struct EzPreeditSegment {
+    std::string textUtf8;
+    PreeditSegmentKind kind = PreeditSegmentKind::RawCoding;
+};
 
 struct EzConfigData {
     int pageSize = 10;                  // 3..10
@@ -28,6 +39,7 @@ struct EzConfigData {
     int autoPhraseThreshold = 2;        // 2..5
     bool tempEnglishMode = true;
     RadicalHintMode radicalHintMode = RadicalHintMode::Off;
+    SentenceMode sentenceMode = SentenceMode::SpacedSentence;
 };
 
 struct EzKeyEvent {
@@ -62,6 +74,8 @@ struct EzCandidateItem {
 struct EzUiSnapshot {
     EzMode mode = EzMode::IDLE;
     std::string preeditUtf8;
+    std::vector<EzPreeditSegment> preeditSegments;
+    size_t preeditCaretUtf8Offset = std::string::npos;
     bool showCandidateWindow = false;
     std::vector<EzCandidateItem> pageItems;
     size_t currentPage = 0;
@@ -83,7 +97,8 @@ class EzCoreEngine {
 public:
     bool init(const std::string &mainDictPath,
               const std::string &zhuyinDictPath,
-              const std::string &learningTsvPath = "");
+              const std::string &learningTsvPath = "",
+              const std::string &lmPath = "");
 
     void setConfig(const EzConfigData &cfg);
     const EzConfigData &config() const { return config_; }
@@ -92,6 +107,7 @@ public:
     void setCustomFlushCallback(std::function<bool(EzLearningStore &)> fn);
     void syncAutoPhrasesToDict();
     bool isZhuyinLoaded() const { return zhuyinDict_.isOpen(); }
+    bool isLmLoaded() const { return lm_.isOpen(); }
 
     EzLearningStore &learningStore() { return learningStore_; }
     const EzLearningStore &learningStore() const { return learningStore_; }
@@ -109,9 +125,21 @@ private:
     EzProcessResult handleEnglishKey(const EzKeyEvent &ev);
     EzProcessResult handleCodingKey(const EzKeyEvent &ev);
     EzProcessResult handleShowingKey(const EzKeyEvent &ev);
+    EzProcessResult handleSentenceKey(const EzKeyEvent &ev);
+
+    EzDecoderContext makeDecoderContext() const;
+    void decodeSentence();
+    void openSegmentPopup(size_t targetSegIdx);
+    void closeSegmentPopup();
+    EzProcessResult lockSegmentCandidateAtGlobalIndex(size_t globalIndex);
+    std::string flushSentenceCommit(bool includeActiveRaw);
+    std::string maybeOverflowAutoCommit();
+    size_t decodedCharCount() const;
+    size_t activeTargetSegmentIndex() const;
+    size_t currentSentencePageItemCount() const;
 
     void queryCandidates();
-    void ensureZhuyinLoaded();
+    void ensureZhuyinLoaded() const;
     void clearContext();
     void resetState();
     size_t currentPageItemCount() const;
@@ -123,7 +151,8 @@ private:
 
     EzConfigData config_;
     EzDictionary mainDict_;
-    EzDictionary zhuyinDict_;
+    mutable EzDictionary zhuyinDict_;
+    EzLanguageModel lm_;
     std::string zhuyinDictPath_;
     std::string learningTsvPath_;
     EzLearningStore learningStore_;
@@ -133,6 +162,17 @@ private:
     std::vector<CandidateRankItem> candidates_;
     size_t cursorIdx_ = 0;
     bool noMatchHint_ = false;
+
+    // Sentence mode state
+    std::vector<std::string> sentenceTokens_;
+    std::string activeCode_;
+    std::string stream_;
+    std::vector<DecodedSegment> decodedSegments_;
+    std::vector<LockedSpan> lockedSpans_;
+    std::vector<SegmentCandidate> segmentCandidates_;
+    size_t segCursor_ = 0;
+    bool selectingSegment_ = false;
+    size_t selectingSegIdx_ = 0;
 
     std::string lastCommittedWord_;
     std::vector<CommittedAtom> recentChars_;

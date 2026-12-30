@@ -126,7 +126,8 @@ STDMETHODIMP EzTextService::ActivateEx(ITfThreadMgr *ptim, TfClientId tid,
     if (!dictDir.empty()) {
         const std::string mainDict = dictDir + "\\ez75-main.ezdict";
         const std::string zhuyinDict = dictDir + "\\ez75-zhuyin.ezdict";
-        engineReady_ = engine_.init(mainDict, zhuyinDict, "");
+        const std::string lmPath = dictDir + "\\ez75-lm.ezlm";
+        engineReady_ = engine_.init(mainDict, zhuyinDict, "", lmPath);
         if (engineReady_) {
             engine_.setConfig(settings_.core);
             if (!learningPath_.empty()) {
@@ -411,7 +412,7 @@ void EzTextService::applyProcessResultAndUi(ITfContext *pic,
             bool hasCaret = false;
             const HRESULT hr = applyProcessResultInEditSession(
                 ec, pic, static_cast<ITfCompositionSink *>(this), &composition_,
-                inputDisplayAttrAtom_, res, &caretRc, &hasCaret);
+                displayAttrs_, res, &caretRc, &hasCaret);
             if (res.ui.showCandidateWindow) {
                 ensureCandidateWindow();
                 if (!hasCaret) {
@@ -436,14 +437,18 @@ void EzTextService::onCandidateClicked(size_t indexInPage) {
 }
 
 void EzTextService::initDisplayAttributeAtom() {
-    inputDisplayAttrAtom_ = TF_INVALID_GUIDATOM;
+    displayAttrs_ = DisplayAttrAtoms{};
     ITfCategoryMgr *catMgr = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr,
                                    CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
                                    reinterpret_cast<void **>(&catMgr))) &&
         catMgr != nullptr) {
         catMgr->RegisterGUID(GUID_Ez75DisplayAttributeInput,
-                             &inputDisplayAttrAtom_);
+                             &displayAttrs_.input);
+        catMgr->RegisterGUID(GUID_Ez75DisplayAttributeConverted,
+                             &displayAttrs_.converted);
+        catMgr->RegisterGUID(GUID_Ez75DisplayAttributeTarget,
+                             &displayAttrs_.target);
         catMgr->Release();
     }
 }
@@ -761,7 +766,26 @@ EzTextService::GetDisplayAttributeInfo(REFGUID guid,
     *ppInfo = nullptr;
 
     if (IsEqualGUID(guid, GUID_Ez75DisplayAttributeInput)) {
-        auto *info = new (std::nothrow) EzDisplayAttributeInfo();
+        auto *info = new (std::nothrow)
+            EzDisplayAttributeInfo(DisplayAttrKind::Input);
+        if (info == nullptr) {
+            return E_OUTOFMEMORY;
+        }
+        *ppInfo = info;
+        return S_OK;
+    }
+    if (IsEqualGUID(guid, GUID_Ez75DisplayAttributeConverted)) {
+        auto *info = new (std::nothrow)
+            EzDisplayAttributeInfo(DisplayAttrKind::Converted);
+        if (info == nullptr) {
+            return E_OUTOFMEMORY;
+        }
+        *ppInfo = info;
+        return S_OK;
+    }
+    if (IsEqualGUID(guid, GUID_Ez75DisplayAttributeTarget)) {
+        auto *info = new (std::nothrow)
+            EzDisplayAttributeInfo(DisplayAttrKind::Target);
         if (info == nullptr) {
             return E_OUTOFMEMORY;
         }

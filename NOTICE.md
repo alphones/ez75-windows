@@ -29,4 +29,5 @@
 
 - **非官方聲明**：本專案（輕鬆輸入法2027／`ez75-windows`）為社群開源衍生實作，**與輕鬆資訊企業社官方商業產品無任何從屬、代言或合作關係**。GPL 授權範圍依 [ezphrase.txt](ezphrase.txt) 僅限原釋出大詞庫及其衍生修改物，不及於輕鬆資訊企業社其他商業軟體產品。
 - **注音反查字典**：[data/ez75-zhuyin.txt.gz](data/ez75-zhuyin.txt.gz)（37,565 筆，含 75 個增補 Big5 缺字對照）係由 `libchewing`（LGPL-2.1-or-later）詞庫資料產生之獨立檔案，與輕鬆資訊大詞庫分離存放與編譯。
+- **離線繁中語言模型**：[data/ez75-lm.txt.gz](data/ez75-lm.txt.gz)（編譯產物 `ez75-lm.ezlm`）為整句自動猜字所使用之獨立詞頻／轉移機率統計模型，資料來源為 `openvanilla/McBopomofo`（MIT License，`Source/Data/phrase.occ`）與 `rime/rime-essay`（LGPL-3.0，`essay.txt`），與輕鬆資訊大詞庫分離存放與編譯。
 - **本專案程式碼**：`core/`、`tsf/`、`tools/`、`tests/` 為本專案獨立撰寫之自由軟體，依 [LICENSE](LICENSE)（GNU GPLv3）授權。

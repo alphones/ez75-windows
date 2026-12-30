@@ -27,6 +27,12 @@ EXTERN_C const GUID GUID_Ez75PreservedKeyLeftShift;
 // {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9016}
 EXTERN_C const GUID GUID_Ez75PreservedKeyCtrlSpace;
 
+// {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9017}
+EXTERN_C const GUID GUID_Ez75DisplayAttributeConverted;
+
+// {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9018}
+EXTERN_C const GUID GUID_Ez75DisplayAttributeTarget;
+
 // Official Windows system tray input-mode language bar item GUID:
 // {2C77A81E-41CC-4178-A3A7-5F8A987568E6}
 EXTERN_C const GUID GUID_LBI_INPUTMODE;

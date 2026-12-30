@@ -19,7 +19,8 @@ import sys
 from typing import Dict, List, Tuple
 
 MAGIC = b"EZ75DICT"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+FULL_CODE_BIT = 0x80000000
 
 HEADER_STRUCT = struct.Struct("<8sII16sIIIIQQQQQ")
 CODE_INDEX_STRUCT = struct.Struct("<IIHH")
@@ -88,6 +89,10 @@ def compile_dictionary(input_path: Path, output_path: Path) -> None:
     # Preserve input order within every code bucket!
     groups: Dict[bytes, Tuple[str, List[Tuple[str, int]]]] = {}
     reverse_best: Dict[int, Tuple[Tuple[int, int, int], str]] = {}
+    # Pass 1: collect all raw entries to identify single-char full codes
+    # (1..2 chars, non-zhuyin, non-stroke-query '?') for continuous-stream decoding.
+    raw_entries: List[Tuple[str, str, int]] = []
+    char_codes: Dict[str, set[str]] = {}
     original_index = 0
 
     with open_text_source(input_path) as f:
@@ -110,6 +115,18 @@ def compile_dictionary(input_path: Path, output_path: Path) -> None:
             code, word = parts
             if not code or not word:
                 continue
+
+            raw_entries.append((code, word, original_index))
+            if (
+                len(word) == 1
+                and 1 <= len(code) <= 2
+                and code[0] not in ("\\", "?")
+            ):
+                cs = char_codes.get(word)
+                if cs is None:
+                    char_codes[word] = {code}
+                else:
+                    cs.add(code)
 
             code_bytes = code.encode("utf-8")
             bucket = groups.get(code_bytes)
@@ -139,12 +156,30 @@ def compile_dictionary(input_path: Path, output_path: Path) -> None:
     if not in_data:
         raise ValueError(f"Missing [Data] section in {input_path}")
 
+    def is_full_code_entry(code: str, word: str) -> bool:
+        if not code or code[0] in ("\\", "?"):
+            return False
+        wlen = len(word)
+        clen = len(code)
+        if wlen == 1 and 1 <= clen <= 2:
+            return True
+        if wlen == 2 and 2 <= clen <= 4:
+            c0 = char_codes.get(word[0])
+            c1 = char_codes.get(word[1])
+            if not c0 or not c1:
+                return False
+            for k in range(1, clen):
+                if code[:k] in c0 and code[k:] in c1:
+                    return True
+        return False
+
     sorted_codes = sorted(groups.keys())
     pool = StringPool()
 
     code_index_bytes = bytearray()
     word_entries_bytes = bytearray()
     first_entry_idx = 0
+    full_code_count = 0
 
     for code_bytes in sorted_codes:
         code_str, entries = groups[code_bytes]
@@ -163,8 +198,14 @@ def compile_dictionary(input_path: Path, output_path: Path) -> None:
             )
         )
         for word, orig_idx in entries:
+            if orig_idx >= FULL_CODE_BIT:
+                raise ValueError(f"original_index overflow: {orig_idx}")
+            packed_idx = orig_idx
+            if is_full_code_entry(code_str, word):
+                packed_idx |= FULL_CODE_BIT
+                full_code_count += 1
             word_off = pool.intern(word)
-            word_entries_bytes.extend(WORD_ENTRY_STRUCT.pack(word_off, orig_idx))
+            word_entries_bytes.extend(WORD_ENTRY_STRUCT.pack(word_off, packed_idx))
         first_entry_idx += len(entries)
 
     reverse_bytes = bytearray()
@@ -209,9 +250,10 @@ def compile_dictionary(input_path: Path, output_path: Path) -> None:
     tmp_path.replace(output_path)
 
     print(
-        f"Built {output_path}: codes={len(sorted_codes)}, "
-        f"entries={first_entry_idx}, reverse={len(reverse_best)}, "
-        f"pool={len(pool_bytes)} bytes, total={len(out)} bytes"
+        f"Built {output_path}: v{FORMAT_VERSION} codes={len(sorted_codes)}, "
+        f"entries={first_entry_idx}, full_code={full_code_count}, "
+        f"reverse={len(reverse_best)}, pool={len(pool_bytes)} bytes, "
+        f"total={len(out)} bytes"
     )
 
 

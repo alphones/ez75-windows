@@ -166,6 +166,31 @@ void testComServerLifecycle(const wchar_t *dllPath) {
     assertQI(IID_ITfCompositionSink);
     assertQI(IID_ITfDisplayAttributeProvider);
 
+    // Verify all 3 display attributes (Input, Converted, Target) are exposed
+    {
+        ITfDisplayAttributeProvider *dap = nullptr;
+        assert(SUCCEEDED(tipEx->QueryInterface(
+            IID_ITfDisplayAttributeProvider,
+            reinterpret_cast<void **>(&dap))) &&
+               dap != nullptr);
+        IEnumTfDisplayAttributeInfo *en = nullptr;
+        assert(SUCCEEDED(dap->EnumDisplayAttributeInfo(&en)) && en != nullptr);
+        ITfDisplayAttributeInfo *infos[4]{};
+        ULONG fetched = 0;
+        const HRESULT hrNext = en->Next(4, infos, &fetched);
+        assert(hrNext == S_FALSE && fetched == 3);
+        GUID guids[3]{};
+        for (ULONG i = 0; i < fetched; ++i) {
+            assert(SUCCEEDED(infos[i]->GetGUID(&guids[i])));
+            infos[i]->Release();
+        }
+        assert(IsEqualGUID(guids[0], GUID_Ez75DisplayAttributeInput));
+        assert(IsEqualGUID(guids[1], GUID_Ez75DisplayAttributeConverted));
+        assert(IsEqualGUID(guids[2], GUID_Ez75DisplayAttributeTarget));
+        en->Release();
+        dap->Release();
+    }
+
     // Unknown IID must fail cleanly with E_NOINTERFACE
     {
         IUnknown *punk = nullptr;

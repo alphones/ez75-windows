@@ -38,10 +38,16 @@ private:
 HRESULT requestEditSession(ITfContext *pic, TfClientId clientId, DWORD flags,
                            std::function<HRESULT(TfEditCookie)> fn);
 
+struct DisplayAttrAtoms {
+    TfGuidAtom input = TF_INVALID_GUIDATOM;
+    TfGuidAtom converted = TF_INVALID_GUIDATOM;
+    TfGuidAtom target = TF_INVALID_GUIDATOM;
+};
+
 HRESULT applyProcessResultInEditSession(TfEditCookie ec, ITfContext *pic,
                                         ITfCompositionSink *compSink,
                                         ITfComposition **ppComposition,
-                                        TfGuidAtom displayAttrAtom,
+                                        const DisplayAttrAtoms &displayAttrs,
                                         const EzProcessResult &result,
                                         RECT *outCaretRect = nullptr,
                                         bool *outHasCaretRect = nullptr);

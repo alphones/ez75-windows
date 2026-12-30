@@ -21,6 +21,7 @@ namespace {
 
 using ez75::LearningOrder;
 using ez75::RadicalHintMode;
+using ez75::SentenceMode;
 using ez75::tsf::EzWindowsSettings;
 using ez75::tsf::grantAppContainerUserDataAcl;
 using ez75::tsf::loadSettings;
@@ -44,6 +45,7 @@ enum CtrlId : int {
     IDC_AUTO_PHRASE_THRESHOLD,
     IDC_TEMP_ENGLISH,
     IDC_RADICAL_HINT_MODE,
+    IDC_SENTENCE_MODE,
     IDC_TOGGLE_KEY,
     IDC_STATS_LABEL,
     IDC_BTN_IMPORT_TSV,
@@ -71,6 +73,7 @@ struct AppState {
     HWND cbAutoThreshold = nullptr;
     HWND chkTempEnglish = nullptr;
     HWND cbRadicalHint = nullptr;
+    HWND cbSentenceMode = nullptr;
     HWND cbToggleKey = nullptr;
     HWND lblStats = nullptr;
 };
@@ -161,6 +164,14 @@ void applySettingsToUi(AppState &st) {
     }
     SendMessageW(st.cbRadicalHint, CB_SETCURSEL, rhIdx, 0);
 
+    int smIdx = 1;
+    if (c.sentenceMode == SentenceMode::Off) {
+        smIdx = 0;
+    } else if (c.sentenceMode == SentenceMode::ContinuousStream) {
+        smIdx = 2;
+    }
+    SendMessageW(st.cbSentenceMode, CB_SETCURSEL, smIdx, 0);
+
     int tkIdx = 0;
     if (st.settings.toggleKey == ToggleKeyMode::Shift) {
         tkIdx = 1;
@@ -210,6 +221,15 @@ void readSettingsFromUi(AppState &st) {
         c.radicalHintMode = RadicalHintMode::Always;
     } else {
         c.radicalHintMode = RadicalHintMode::Off;
+    }
+
+    sel = SendMessageW(st.cbSentenceMode, CB_GETCURSEL, 0, 0);
+    if (sel == 0) {
+        c.sentenceMode = SentenceMode::Off;
+    } else if (sel == 2) {
+        c.sentenceMode = SentenceMode::ContinuousStream;
+    } else {
+        c.sentenceMode = SentenceMode::SpacedSentence;
     }
 
     sel = SendMessageW(st.cbToggleKey, CB_GETCURSEL, 0, 0);
@@ -386,6 +406,16 @@ void createControls(HWND hwnd, AppState &st, HINSTANCE hInst) {
                  reinterpret_cast<LPARAM>(L"一律顯示 (Always)"));
 
     y += 32;
+    makeLabel(L"連續整句猜字模式：", 20, y + 3, 210, 22);
+    st.cbSentenceMode = makeCombo(240, y, 220, IDC_SENTENCE_MODE);
+    SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(L"關閉（經典逐字詞模式）"));
+    SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(L"空白分段整句（預設，支援縮寫詞）"));
+    SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(L"無空白連續流（手機式連打）"));
+
+    y += 32;
     makeLabel(L"中／英切換快捷鍵：", 20, y + 3, 210, 22);
     st.cbToggleKey = makeCombo(240, y, 220, IDC_TOGGLE_KEY);
     SendMessageW(st.cbToggleKey, CB_ADDSTRING, 0,
@@ -533,7 +563,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     const UINT dpi = GetDpiForSystem();
     const int winW = scaleForDpi(496, dpi);
-    const int winH = scaleForDpi(525, dpi);
+    const int winH = scaleForDpi(557, dpi);
 
     HWND hwnd = CreateWindowExW(
         0, kClassName, L"輕鬆輸入法2027 — 設定",

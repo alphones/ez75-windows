@@ -14,9 +14,11 @@
 
 namespace ez75::tsf {
 
+enum class DisplayAttrKind { Input, Converted, Target };
+
 class EzDisplayAttributeInfo final : public ITfDisplayAttributeInfo {
 public:
-    EzDisplayAttributeInfo();
+    explicit EzDisplayAttributeInfo(DisplayAttrKind kind = DisplayAttrKind::Input);
     ~EzDisplayAttributeInfo();
 
     // IUnknown
@@ -33,6 +35,7 @@ public:
 
 private:
     std::atomic<LONG> refCount_{1};
+    DisplayAttrKind kind_ = DisplayAttrKind::Input;
     TF_DISPLAYATTRIBUTE attr_{};
 };
 

@@ -70,6 +70,28 @@ RadicalHintMode stringToRadicalHintMode(const std::string &s) {
     return RadicalHintMode::Off;
 }
 
+const char *sentenceModeToString(SentenceMode m) {
+    switch (m) {
+    case SentenceMode::Off:
+        return "Off";
+    case SentenceMode::ContinuousStream:
+        return "ContinuousStream";
+    case SentenceMode::SpacedSentence:
+    default:
+        return "SpacedSentence";
+    }
+}
+
+SentenceMode stringToSentenceMode(const std::string &s) {
+    if (s == "Off") {
+        return SentenceMode::Off;
+    }
+    if (s == "ContinuousStream") {
+        return SentenceMode::ContinuousStream;
+    }
+    return SentenceMode::SpacedSentence;
+}
+
 const char *toggleKeyToString(ToggleKeyMode m) {
     switch (m) {
     case ToggleKeyMode::Shift:
@@ -273,6 +295,12 @@ void applyKeyValue(EzWindowsSettings &cfg, const std::string &key,
         } else {
             skipUnknownValue(s, pos);
         }
+    } else if (key == "SentenceMode") {
+        if (parseJsonString(s, pos, strVal)) {
+            cfg.core.sentenceMode = stringToSentenceMode(strVal);
+        } else {
+            skipUnknownValue(s, pos);
+        }
     } else if (key == "ToggleKey") {
         if (parseJsonString(s, pos, strVal)) {
             cfg.toggleKey = stringToToggleKey(strVal);
@@ -330,6 +358,8 @@ std::string serializeSettingsJson(const EzWindowsSettings &s) {
        << "  \"TempEnglishMode\": " << b(s.core.tempEnglishMode) << ",\n"
        << "  \"RadicalHintMode\": \""
        << radicalHintModeToString(s.core.radicalHintMode) << "\",\n"
+       << "  \"SentenceMode\": \""
+       << sentenceModeToString(s.core.sentenceMode) << "\",\n"
        << "  \"ToggleKey\": \"" << toggleKeyToString(s.toggleKey) << "\"\n"
        << "}\n";
     return os.str();
