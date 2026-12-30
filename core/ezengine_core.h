@@ -19,7 +19,7 @@ enum class EzMode { IDLE, CODING, SHOWING, ENGLISH, SENTENCE };
 
 enum class RadicalHintMode { Off, ReverseLookup, Always };
 
-enum class SentenceMode { Off, SpacedSentence, ContinuousStream };
+enum class SentenceMode { Off, ContinuousStream };
 
 enum class PreeditSegmentKind { RawCoding, Converted, Target, Locked };
 
@@ -39,7 +39,7 @@ struct EzConfigData {
     int autoPhraseThreshold = 2;        // 2..5
     bool tempEnglishMode = true;
     RadicalHintMode radicalHintMode = RadicalHintMode::Off;
-    SentenceMode sentenceMode = SentenceMode::SpacedSentence;
+    SentenceMode sentenceMode = SentenceMode::ContinuousStream;
 };
 
 struct EzKeyEvent {
@@ -77,6 +77,7 @@ struct EzUiSnapshot {
     std::vector<EzPreeditSegment> preeditSegments;
     size_t preeditCaretUtf8Offset = std::string::npos;
     bool showCandidateWindow = false;
+    bool compactHorizontalStrip = false;
     std::vector<EzCandidateItem> pageItems;
     size_t currentPage = 0;
     size_t totalPages = 1;
@@ -129,14 +130,19 @@ private:
 
     EzDecoderContext makeDecoderContext() const;
     void decodeSentence();
+    void refreshLiveCandidates();
+    EzProcessResult cycleActiveSegmentCandidate();
+    EzProcessResult lockLiveCandidateAt(size_t indexInStrip,
+                                        bool keepCursorOnSeg);
+    std::string matchCtrlPunctuation(const EzKeyEvent &ev) const;
+    std::string matchSentenceEndPunctuation(uint32_t cp) const;
     void openSegmentPopup(size_t targetSegIdx);
     void closeSegmentPopup();
     EzProcessResult lockSegmentCandidateAtGlobalIndex(size_t globalIndex);
-    std::string flushSentenceCommit(bool includeActiveRaw);
+    std::string flushSentenceCommit();
     std::string maybeOverflowAutoCommit();
     size_t decodedCharCount() const;
     size_t activeTargetSegmentIndex() const;
-    size_t currentSentencePageItemCount() const;
 
     void queryCandidates();
     void ensureZhuyinLoaded() const;
@@ -164,12 +170,12 @@ private:
     bool noMatchHint_ = false;
 
     // Sentence mode state
-    std::vector<std::string> sentenceTokens_;
-    std::string activeCode_;
     std::string stream_;
     std::vector<DecodedSegment> decodedSegments_;
     std::vector<LockedSpan> lockedSpans_;
     std::vector<SegmentCandidate> segmentCandidates_;
+    std::vector<SegmentCandidate> liveCandidates_;
+    size_t liveSegIdx_ = 0;
     size_t segCursor_ = 0;
     bool selectingSegment_ = false;
     size_t selectingSegIdx_ = 0;

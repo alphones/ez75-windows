@@ -140,12 +140,12 @@ void EzCoreEngine::resetState() {
     cursorIdx_ = 0;
     noMatchHint_ = false;
 
-    sentenceTokens_.clear();
-    activeCode_.clear();
     stream_.clear();
     decodedSegments_.clear();
     lockedSpans_.clear();
     segmentCandidates_.clear();
+    liveCandidates_.clear();
+    liveSegIdx_ = 0;
     segCursor_ = 0;
     selectingSegment_ = false;
     selectingSegIdx_ = 0;
@@ -154,7 +154,6 @@ void EzCoreEngine::resetState() {
 EzProcessResult EzCoreEngine::reset(bool clearCtx) {
     bool wasActive = (mode_ != EzMode::IDLE) || !code_.empty() ||
                      !candidates_.empty() || noMatchHint_ ||
-                     !sentenceTokens_.empty() || !activeCode_.empty() ||
                      !stream_.empty();
     resetState();
     if (clearCtx) {
@@ -179,10 +178,6 @@ size_t EzCoreEngine::currentPageItemCount() const {
     return (std::min)(pageSize, total - pageStart);
 }
 
-size_t EzCoreEngine::currentSentencePageItemCount() const {
-    return currentPageItemCount();
-}
-
 void EzCoreEngine::ensureZhuyinLoaded() const {
     if (!zhuyinDict_.isOpen() && !zhuyinDictPath_.empty()) {
         zhuyinDict_.open(zhuyinDictPath_);
@@ -203,10 +198,7 @@ EzDecoderContext EzCoreEngine::makeDecoderContext() const {
 
 void EzCoreEngine::decodeSentence() {
     const EzDecoderContext dctx = makeDecoderContext();
-    if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-        decodedSegments_ =
-            decodeTokens(sentenceTokens_, lockedSpans_, lastCommittedWord_, dctx);
-    } else if (config_.sentenceMode == SentenceMode::ContinuousStream) {
+    if (config_.sentenceMode == SentenceMode::ContinuousStream) {
         decodedSegments_ =
             decodeStream(stream_, lockedSpans_, lastCommittedWord_, dctx);
     } else {
@@ -214,6 +206,180 @@ void EzCoreEngine::decodeSentence() {
     }
     if (segCursor_ > decodedSegments_.size()) {
         segCursor_ = decodedSegments_.size();
+    }
+}
+
+void EzCoreEngine::refreshLiveCandidates() {
+    liveCandidates_.clear();
+    liveSegIdx_ = 0;
+    if (mode_ != EzMode::SENTENCE || selectingSegment_ ||
+        decodedSegments_.empty()) {
+        return;
+    }
+
+    const size_t targetIdx = activeTargetSegmentIndex();
+    const DecodedSegment &seg = decodedSegments_[targetIdx];
+    const std::string prevWord =
+        (targetIdx > 0 && !decodedSegments_[targetIdx - 1].isRaw)
+            ? decodedSegments_[targetIdx - 1].word
+            : lastCommittedWord_;
+    const EzDecoderContext dctx = makeDecoderContext();
+
+    std::vector<SegmentCandidate> allCands = queryStreamSegmentCandidates(
+        stream_, seg.startPos, seg.endPos, lockedSpans_, prevWord, dctx,
+        /*includeAltLengths=*/false);
+    if (allCands.empty()) {
+        return;
+    }
+
+    const size_t maxStrip =
+        (std::min)(static_cast<size_t>(5), static_cast<size_t>(config_.pageSize));
+    liveSegIdx_ = targetIdx;
+
+    if (allCands.size() <= maxStrip) {
+        liveCandidates_ = std::move(allCands);
+        return;
+    }
+
+    bool hasCurWord = false;
+    size_t curWordIdx = 0;
+    for (size_t i = 0; i < allCands.size(); ++i) {
+        if (allCands[i].word == seg.word && allCands[i].endPos == seg.endPos) {
+            hasCurWord = true;
+            curWordIdx = i;
+            break;
+        }
+    }
+
+    liveCandidates_.reserve(maxStrip);
+    if (hasCurWord && curWordIdx >= maxStrip) {
+        for (size_t i = 0; i + 1 < maxStrip; ++i) {
+            liveCandidates_.push_back(allCands[i]);
+        }
+        liveCandidates_.push_back(allCands[curWordIdx]);
+    } else {
+        for (size_t i = 0; i < maxStrip; ++i) {
+            liveCandidates_.push_back(allCands[i]);
+        }
+    }
+}
+
+EzProcessResult EzCoreEngine::cycleActiveSegmentCandidate() {
+    if (decodedSegments_.empty()) {
+        return {false, {}, false, uiSnapshot()};
+    }
+
+    const size_t targetIdx = activeTargetSegmentIndex();
+    const DecodedSegment seg = decodedSegments_[targetIdx];
+    const std::string prevWord =
+        (targetIdx > 0 && !decodedSegments_[targetIdx - 1].isRaw)
+            ? decodedSegments_[targetIdx - 1].word
+            : lastCommittedWord_;
+    const EzDecoderContext dctx = makeDecoderContext();
+
+    std::vector<SegmentCandidate> allCands = queryStreamSegmentCandidates(
+        stream_, seg.startPos, seg.endPos, lockedSpans_, prevWord, dctx);
+    if (allCands.empty()) {
+        return {true, {}, false, uiSnapshot()};
+    }
+
+    size_t curIdx = 0;
+    for (size_t i = 0; i < allCands.size(); ++i) {
+        if (allCands[i].word == seg.word && allCands[i].endPos == seg.endPos) {
+            curIdx = i;
+            break;
+        }
+    }
+    const size_t nextIdx = (curIdx + 1) % allCands.size();
+    const SegmentCandidate chosen = allCands[nextIdx];
+
+    lockedSpans_.erase(
+        std::remove_if(lockedSpans_.begin(), lockedSpans_.end(),
+                       [&](const LockedSpan &lk) {
+                           return chosen.startPos < lk.endPos &&
+                                  lk.startPos < chosen.endPos;
+                       }),
+        lockedSpans_.end());
+    lockedSpans_.push_back(
+        {chosen.startPos, chosen.endPos, chosen.code, chosen.word});
+
+    decodeSentence();
+    // Anchor segCursor_ at chosen.startPos so repeated Space taps keep cycling
+    size_t anchored = decodedSegments_.size();
+    for (size_t i = 0; i < decodedSegments_.size(); ++i) {
+        if (decodedSegments_[i].startPos == chosen.startPos) {
+            anchored = i;
+            break;
+        }
+    }
+    segCursor_ = anchored;
+    refreshLiveCandidates();
+    return {true, {}, true, uiSnapshot()};
+}
+
+EzProcessResult EzCoreEngine::lockLiveCandidateAt(size_t indexInStrip,
+                                                    bool keepCursorOnSeg) {
+    if (indexInStrip >= liveCandidates_.size()) {
+        return {false, {}, false, uiSnapshot()};
+    }
+    const SegmentCandidate chosen = liveCandidates_[indexInStrip];
+
+    lockedSpans_.erase(
+        std::remove_if(lockedSpans_.begin(), lockedSpans_.end(),
+                       [&](const LockedSpan &lk) {
+                           return chosen.startPos < lk.endPos &&
+                                  lk.startPos < chosen.endPos;
+                       }),
+        lockedSpans_.end());
+    lockedSpans_.push_back(
+        {chosen.startPos, chosen.endPos, chosen.code, chosen.word});
+
+    decodeSentence();
+    size_t nextCursor = decodedSegments_.size();
+    const size_t anchorPos =
+        keepCursorOnSeg ? chosen.startPos : chosen.endPos;
+    for (size_t i = 0; i < decodedSegments_.size(); ++i) {
+        if (decodedSegments_[i].startPos >= anchorPos) {
+            nextCursor = i;
+            break;
+        }
+    }
+    segCursor_ = nextCursor;
+    refreshLiveCandidates();
+    return {true, {}, true, uiSnapshot()};
+}
+
+std::string EzCoreEngine::matchCtrlPunctuation(const EzKeyEvent &ev) const {
+    if (config_.sentenceMode == SentenceMode::Off || !ev.ctrl || ev.alt ||
+        ev.win || ev.special != EzKeyEvent::SpecialKey::None) {
+        return {};
+    }
+    const uint32_t cp = normalizeApostrophe(ev.unicode);
+    switch (cp) {
+    case ',':
+        return "，";
+    case '.':
+        return "。";
+    case ';':
+        return "；";
+    case '\'':
+        return "、";
+    default:
+        return {};
+    }
+}
+
+std::string EzCoreEngine::matchSentenceEndPunctuation(uint32_t cp) const {
+    if (config_.sentenceMode == SentenceMode::Off) {
+        return {};
+    }
+    switch (cp) {
+    case '!':
+        return "！";
+    case '?':
+        return "？";
+    default:
+        return {};
     }
 }
 
@@ -250,14 +416,8 @@ void EzCoreEngine::openSegmentPopup(size_t targetSegIdx) {
             : lastCommittedWord_;
     const EzDecoderContext dctx = makeDecoderContext();
 
-    if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-        segmentCandidates_ = queryTokenSegmentCandidates(
-            sentenceTokens_, seg.startPos, seg.endPos, lockedSpans_, prevWord,
-            dctx);
-    } else {
-        segmentCandidates_ = queryStreamSegmentCandidates(
-            stream_, seg.startPos, seg.endPos, lockedSpans_, prevWord, dctx);
-    }
+    segmentCandidates_ = queryStreamSegmentCandidates(
+        stream_, seg.startPos, seg.endPos, lockedSpans_, prevWord, dctx);
 
     if (!segmentCandidates_.empty()) {
         selectingSegment_ = true;
@@ -265,6 +425,7 @@ void EzCoreEngine::openSegmentPopup(size_t targetSegIdx) {
         segCursor_ = idx;
         cursorIdx_ = 0;
         noMatchHint_ = false;
+        liveCandidates_.clear();
     }
 }
 
@@ -272,6 +433,7 @@ void EzCoreEngine::closeSegmentPopup() {
     selectingSegment_ = false;
     segmentCandidates_.clear();
     cursorIdx_ = 0;
+    refreshLiveCandidates();
 }
 
 EzProcessResult EzCoreEngine::lockSegmentCandidateAtGlobalIndex(
@@ -304,21 +466,12 @@ EzProcessResult EzCoreEngine::lockSegmentCandidateAtGlobalIndex(
         }
     }
     segCursor_ = nextCursor;
+    refreshLiveCandidates();
 
     return {true, {}, true, uiSnapshot()};
 }
 
-std::string EzCoreEngine::flushSentenceCommit(bool includeActiveRaw) {
-    if (config_.sentenceMode == SentenceMode::SpacedSentence &&
-        includeActiveRaw && !activeCode_.empty()) {
-        std::vector<CandidateRankItem> probe;
-        if (lookupCodeWithFallbacks(activeCode_, makeDecoderContext(), probe)) {
-            sentenceTokens_.push_back(activeCode_);
-            activeCode_.clear();
-            decodeSentence();
-        }
-    }
-
+std::string EzCoreEngine::flushSentenceCommit() {
     std::string commit;
     for (const auto &seg : decodedSegments_) {
         commit += seg.word;
@@ -327,11 +480,6 @@ std::string EzCoreEngine::flushSentenceCommit(bool includeActiveRaw) {
         } else {
             clearContext();
         }
-    }
-
-    if (includeActiveRaw && !activeCode_.empty()) {
-        commit += activeCode_;
-        clearContext();
     }
 
     resetState();
@@ -351,20 +499,10 @@ std::string EzCoreEngine::maybeOverflowAutoCommit() {
         }
 
         const size_t shift = seg0.endPos;
-        if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-            if (shift <= sentenceTokens_.size()) {
-                sentenceTokens_.erase(sentenceTokens_.begin(),
-                                      sentenceTokens_.begin() +
-                                          static_cast<std::ptrdiff_t>(shift));
-            } else {
-                sentenceTokens_.clear();
-            }
+        if (shift <= stream_.size()) {
+            stream_.erase(0, shift);
         } else {
-            if (shift <= stream_.size()) {
-                stream_.erase(0, shift);
-            } else {
-                stream_.clear();
-            }
+            stream_.clear();
         }
 
         std::vector<LockedSpan> nextLocks;
@@ -389,7 +527,7 @@ void EzCoreEngine::queryCandidates() {
         return;
     }
 
-    lookupCodeWithFallbacks(code_, makeDecoderContext(), candidates_);
+    lookupCodeWithFallbacks(code_, makeDecoderContext(), candidates_, 4);
 
     // Deduplicate & 5-tier ranking
     learningStore_.sortCandidates(code_, candidates_, config_.learningMode,
@@ -420,9 +558,15 @@ bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
 
     switch (mode_) {
     case EzMode::IDLE:
+        if (!matchCtrlPunctuation(ev).empty()) {
+            return true;
+        }
         if (ev.ctrl || ev.alt || ev.win ||
             ev.special != EzKeyEvent::SpecialKey::None) {
             return false;
+        }
+        if (!matchSentenceEndPunctuation(cp).empty()) {
+            return true;
         }
         return (config_.tempEnglishMode && isTempEnglishTrigger(cp)) ||
                mainDict_.isInputCode(cp);
@@ -494,6 +638,9 @@ bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
     }
 
     case EzMode::SENTENCE: {
+        if (!matchCtrlPunctuation(ev).empty()) {
+            return true;
+        }
         if (selectingSegment_) {
             if (ev.alt && !ev.ctrl && !ev.win) {
                 const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
@@ -528,6 +675,12 @@ bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
             }
         }
 
+        // Alt+1..9/0 quick lock on live horizontal strip
+        if (ev.alt && !ev.ctrl && !ev.win) {
+            const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+            return selIdx >= 0 &&
+                   static_cast<size_t>(selIdx) < liveCandidates_.size();
+        }
         if (ev.ctrl || ev.alt || ev.win) {
             return false;
         }
@@ -539,13 +692,16 @@ bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
         case EzKeyEvent::SpecialKey::Down:
         case EzKeyEvent::SpecialKey::Left:
         case EzKeyEvent::SpecialKey::Right:
+        case EzKeyEvent::SpecialKey::Tab:
             return true;
         case EzKeyEvent::SpecialKey::None:
+            if (!matchSentenceEndPunctuation(cp).empty()) {
+                return true;
+            }
             if (mainDict_.isInputCode(cp)) {
                 return true;
             }
-            return config_.tempEnglishMode && activeCode_.empty() &&
-                   isTempEnglishTrigger(cp);
+            return config_.tempEnglishMode && isTempEnglishTrigger(cp);
         default:
             return false;
         }
@@ -557,12 +713,22 @@ bool EzCoreEngine::willHandleKeyEvent(const EzKeyEvent &ev) const {
 void EzCoreEngine::onUnhandledKeyInIdle() { clearContext(); }
 
 EzProcessResult EzCoreEngine::handleIdleKey(const EzKeyEvent &ev) {
+    if (const std::string punct = matchCtrlPunctuation(ev); !punct.empty()) {
+        clearContext();
+        return {true, punct, false, uiSnapshot()};
+    }
+
     if (ev.ctrl || ev.alt || ev.win) {
         return {false, {}, false, uiSnapshot()};
     }
 
     if (ev.special == EzKeyEvent::SpecialKey::None) {
         const uint32_t cp = normalizeApostrophe(ev.unicode);
+        if (const std::string endPunct = matchSentenceEndPunctuation(cp);
+            !endPunct.empty()) {
+            clearContext();
+            return {true, endPunct, false, uiSnapshot()};
+        }
         if (config_.tempEnglishMode && isTempEnglishTrigger(cp)) {
             clearContext();
             noMatchHint_ = false;
@@ -576,21 +742,14 @@ EzProcessResult EzCoreEngine::handleIdleKey(const EzKeyEvent &ev) {
             cursorIdx_ = 0;
             if (config_.sentenceMode != SentenceMode::Off) {
                 mode_ = EzMode::SENTENCE;
-                sentenceTokens_.clear();
-                activeCode_.clear();
-                stream_.clear();
+                stream_.assign(1, static_cast<char>(cp));
                 decodedSegments_.clear();
                 lockedSpans_.clear();
                 segmentCandidates_.clear();
                 selectingSegment_ = false;
-                if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-                    activeCode_.assign(1, static_cast<char>(cp));
-                    segCursor_ = 0;
-                } else {
-                    stream_.assign(1, static_cast<char>(cp));
-                    decodeSentence();
-                    segCursor_ = decodedSegments_.size();
-                }
+                decodeSentence();
+                segCursor_ = decodedSegments_.size();
+                refreshLiveCandidates();
                 return {true, {}, true, uiSnapshot()};
             }
             code_.assign(1, static_cast<char>(cp));
@@ -824,6 +983,14 @@ EzProcessResult EzCoreEngine::handleSentenceKey(const EzKeyEvent &ev) {
             ? normalizeApostrophe(ev.unicode)
             : 0;
 
+    // 0. Unambiguous Ctrl+, / Ctrl+. / Ctrl+; / Ctrl+' auto-commits sentence + full-width punctuation
+    if (const std::string punct = matchCtrlPunctuation(ev); !punct.empty()) {
+        closeSegmentPopup();
+        std::string commit = flushSentenceCommit() + punct;
+        clearContext();
+        return {true, std::move(commit), true, uiSnapshot()};
+    }
+
     // 1. Candidate popup open for a segment
     if (selectingSegment_) {
         if (ev.alt && !ev.ctrl && !ev.win) {
@@ -909,6 +1076,16 @@ EzProcessResult EzCoreEngine::handleSentenceKey(const EzKeyEvent &ev) {
         }
     }
 
+    // Alt+1..9/0 direct quick lock on live horizontal strip (never hijacks unmodified 0..9!)
+    if (ev.alt && !ev.ctrl && !ev.win) {
+        const int selIdx = digitToPageIndex(cp, ev.numpadDigit);
+        if (selIdx >= 0 &&
+            static_cast<size_t>(selIdx) < liveCandidates_.size()) {
+            return lockLiveCandidateAt(static_cast<size_t>(selIdx), false);
+        }
+        return {false, {}, false, uiSnapshot()};
+    }
+
     if (ev.ctrl || ev.alt || ev.win) {
         return {false, {}, false, uiSnapshot()};
     }
@@ -921,146 +1098,96 @@ EzProcessResult EzCoreEngine::handleSentenceKey(const EzKeyEvent &ev) {
         return {true, {}, true, uiSnapshot()};
 
     case EzKeyEvent::SpecialKey::Enter: {
-        std::string commit = flushSentenceCommit(true);
+        std::string commit = flushSentenceCommit();
         return {true, std::move(commit), true, uiSnapshot()};
     }
 
     case EzKeyEvent::SpecialKey::Left:
-        if (activeCode_.empty() && !decodedSegments_.empty()) {
+        if (!decodedSegments_.empty()) {
             if (segCursor_ > 0) {
                 --segCursor_;
             }
+            refreshLiveCandidates();
         }
         return {true, {}, true, uiSnapshot()};
 
     case EzKeyEvent::SpecialKey::Right:
-        if (activeCode_.empty() && !decodedSegments_.empty()) {
+        if (!decodedSegments_.empty()) {
             if (segCursor_ < decodedSegments_.size()) {
                 ++segCursor_;
             }
+            refreshLiveCandidates();
+        }
+        return {true, {}, true, uiSnapshot()};
+
+    case EzKeyEvent::SpecialKey::Tab:
+        if (!decodedSegments_.empty()) {
+            const size_t cur = activeTargetSegmentIndex();
+            const size_t last = decodedSegments_.size() - 1;
+            if (ev.shift) {
+                segCursor_ = (cur == 0) ? last : (cur - 1);
+            } else {
+                segCursor_ = (cur >= last) ? 0 : (cur + 1);
+            }
+            refreshLiveCandidates();
         }
         return {true, {}, true, uiSnapshot()};
 
     case EzKeyEvent::SpecialKey::Down:
-        if (activeCode_.empty() && !decodedSegments_.empty()) {
+        if (!decodedSegments_.empty()) {
             openSegmentPopup(activeTargetSegmentIndex());
         }
         return {true, {}, true, uiSnapshot()};
 
     case EzKeyEvent::SpecialKey::Space:
         noMatchHint_ = false;
-        if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-            if (!activeCode_.empty()) {
-                std::vector<CandidateRankItem> probe;
-                if (lookupCodeWithFallbacks(activeCode_, makeDecoderContext(),
-                                            probe)) {
-                    sentenceTokens_.push_back(activeCode_);
-                    activeCode_.clear();
-                    decodeSentence();
-                    segCursor_ = decodedSegments_.size();
-                    std::string overflow = maybeOverflowAutoCommit();
-                    return {true, std::move(overflow), true, uiSnapshot()};
-                } else if (config_.showNoMatchHint) {
-                    noMatchHint_ = true;
-                }
-                return {true, {}, true, uiSnapshot()};
-            }
-            if (!decodedSegments_.empty()) {
-                openSegmentPopup(activeTargetSegmentIndex());
-            }
-            return {true, {}, true, uiSnapshot()};
-        } else {
-            // ContinuousStream: Space opens popup for active segment
-            if (!decodedSegments_.empty()) {
-                openSegmentPopup(activeTargetSegmentIndex());
-            }
-            return {true, {}, true, uiSnapshot()};
+        // ContinuousStream: Space instantly flips active segment to next candidate
+        if (!decodedSegments_.empty()) {
+            return cycleActiveSegmentCandidate();
         }
+        return {true, {}, true, uiSnapshot()};
 
     case EzKeyEvent::SpecialKey::BackSpace:
         noMatchHint_ = false;
-        if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-            if (!activeCode_.empty()) {
-                popLastUtf8Char(activeCode_);
-                if (activeCode_.empty() && sentenceTokens_.empty()) {
-                    resetState();
-                }
-                return {true, {}, true, uiSnapshot()};
-            }
-            if (!sentenceTokens_.empty()) {
-                size_t delIdx = sentenceTokens_.size() - 1;
-                if (segCursor_ < decodedSegments_.size()) {
-                    delIdx = decodedSegments_[segCursor_].endPos - 1;
-                } else if (segCursor_ > 0 &&
-                           segCursor_ <= decodedSegments_.size()) {
-                    delIdx = decodedSegments_[segCursor_ - 1].endPos - 1;
-                }
-                if (delIdx >= sentenceTokens_.size()) {
-                    delIdx = sentenceTokens_.size() - 1;
-                }
-                sentenceTokens_.erase(sentenceTokens_.begin() +
-                                      static_cast<std::ptrdiff_t>(delIdx));
-                std::vector<LockedSpan> nextLocks;
-                for (const auto &lk : lockedSpans_) {
-                    if (lk.endPos <= delIdx) {
-                        nextLocks.push_back(lk);
-                    } else if (lk.startPos > delIdx) {
-                        nextLocks.push_back({lk.startPos - 1, lk.endPos - 1,
-                                             lk.code, lk.word});
-                    }
-                }
-                lockedSpans_ = std::move(nextLocks);
-                if (sentenceTokens_.empty()) {
-                    resetState();
-                } else {
-                    decodeSentence();
-                    segCursor_ = decodedSegments_.size();
-                }
-                return {true, {}, true, uiSnapshot()};
-            }
-            resetState();
-            return {true, {}, true, uiSnapshot()};
-        } else {
-            // ContinuousStream
-            if (!stream_.empty()) {
-                stream_.pop_back();
-                const size_t newLen = stream_.size();
-                lockedSpans_.erase(
-                    std::remove_if(lockedSpans_.begin(), lockedSpans_.end(),
-                                   [newLen](const LockedSpan &lk) {
-                                       return lk.endPos > newLen;
-                                   }),
-                    lockedSpans_.end());
-                if (stream_.empty()) {
-                    resetState();
-                } else {
-                    decodeSentence();
-                    segCursor_ = decodedSegments_.size();
-                }
-            } else {
+        if (!stream_.empty()) {
+            stream_.pop_back();
+            const size_t newLen = stream_.size();
+            lockedSpans_.erase(
+                std::remove_if(lockedSpans_.begin(), lockedSpans_.end(),
+                               [newLen](const LockedSpan &lk) {
+                                   return lk.endPos > newLen;
+                               }),
+                lockedSpans_.end());
+            if (stream_.empty()) {
                 resetState();
-            }
-            return {true, {}, true, uiSnapshot()};
-        }
-
-    case EzKeyEvent::SpecialKey::None:
-        if (mainDict_.isInputCode(cp)) {
-            noMatchHint_ = false;
-            if (config_.sentenceMode == SentenceMode::SpacedSentence) {
-                activeCode_.push_back(static_cast<char>(cp));
-                segCursor_ = decodedSegments_.size();
-                return {true, {}, true, uiSnapshot()};
             } else {
-                stream_.push_back(static_cast<char>(cp));
                 decodeSentence();
                 segCursor_ = decodedSegments_.size();
-                std::string overflow = maybeOverflowAutoCommit();
-                return {true, std::move(overflow), true, uiSnapshot()};
+                refreshLiveCandidates();
             }
+        } else {
+            resetState();
         }
-        if (config_.tempEnglishMode && activeCode_.empty() &&
-            isTempEnglishTrigger(cp)) {
-            std::string commit = flushSentenceCommit(false);
+        return {true, {}, true, uiSnapshot()};
+
+    case EzKeyEvent::SpecialKey::None:
+        if (const std::string endPunct = matchSentenceEndPunctuation(cp);
+            !endPunct.empty()) {
+            std::string commit = flushSentenceCommit() + endPunct;
+            clearContext();
+            return {true, std::move(commit), true, uiSnapshot()};
+        }
+        if (mainDict_.isInputCode(cp)) {
+            noMatchHint_ = false;
+            stream_.push_back(static_cast<char>(cp));
+            decodeSentence();
+            segCursor_ = decodedSegments_.size();
+            std::string overflow = maybeOverflowAutoCommit();
+            refreshLiveCandidates();
+            return {true, std::move(overflow), true, uiSnapshot()};
+        }
+        if (config_.tempEnglishMode && isTempEnglishTrigger(cp)) {
+            std::string commit = flushSentenceCommit();
             clearContext();
             code_.assign(1, static_cast<char>(cp));
             mode_ = EzMode::ENGLISH;
@@ -1076,6 +1203,12 @@ EzProcessResult EzCoreEngine::handleSentenceKey(const EzKeyEvent &ev) {
 }
 
 EzProcessResult EzCoreEngine::selectCandidateAt(size_t indexInPage) {
+    if (mode_ == EzMode::SENTENCE && !selectingSegment_) {
+        if (indexInPage >= liveCandidates_.size()) {
+            return {false, {}, false, uiSnapshot()};
+        }
+        return lockLiveCandidateAt(indexInPage, false);
+    }
     if (mode_ == EzMode::SENTENCE && selectingSegment_) {
         if (segmentCandidates_.empty()) {
             return {false, {}, false, uiSnapshot()};
@@ -1219,8 +1352,7 @@ EzUiSnapshot EzCoreEngine::uiSnapshot() const {
     } else if (mode_ == EzMode::SENTENCE) {
         const bool hasTarget =
             !decodedSegments_.empty() &&
-            (selectingSegment_ ||
-             (activeCode_.empty() && segCursor_ < decodedSegments_.size()));
+            (selectingSegment_ || segCursor_ < decodedSegments_.size());
         const size_t targetIdx =
             selectingSegment_ ? selectingSegIdx_ : segCursor_;
 
@@ -1239,13 +1371,7 @@ EzUiSnapshot EzCoreEngine::uiSnapshot() const {
             snap.preeditSegments.push_back({seg.word, kind});
         }
 
-        if (!activeCode_.empty()) {
-            const std::string preview = renderCodePreview(activeCode_);
-            snap.preeditUtf8 += preview;
-            snap.preeditSegments.push_back(
-                {preview, PreeditSegmentKind::RawCoding});
-            snap.preeditCaretUtf8Offset = snap.preeditUtf8.size();
-        } else if (snap.preeditCaretUtf8Offset == std::string::npos) {
+        if (snap.preeditCaretUtf8Offset == std::string::npos) {
             snap.preeditCaretUtf8Offset = snap.preeditUtf8.size();
         }
     }
@@ -1254,6 +1380,7 @@ EzUiSnapshot EzCoreEngine::uiSnapshot() const {
 
     if (mode_ == EzMode::SENTENCE && selectingSegment_ &&
         !segmentCandidates_.empty()) {
+        snap.compactHorizontalStrip = false;
         const size_t pageSize = static_cast<size_t>(config_.pageSize);
         snap.totalPages =
             (segmentCandidates_.size() + pageSize - 1) / pageSize;
@@ -1265,6 +1392,23 @@ EzUiSnapshot EzCoreEngine::uiSnapshot() const {
         snap.pageItems.reserve(pageEnd - pageStart);
         for (size_t i = pageStart; i < pageEnd; ++i) {
             snap.pageItems.push_back({segmentCandidates_[i].word, {}});
+        }
+    } else if (mode_ == EzMode::SENTENCE && !selectingSegment_ &&
+               !liveCandidates_.empty()) {
+        snap.compactHorizontalStrip = true;
+        snap.totalPages = 1;
+        snap.currentPage = 0;
+        snap.cursorInPage = 0;
+        const std::string curWord =
+            (liveSegIdx_ < decodedSegments_.size())
+                ? decodedSegments_[liveSegIdx_].word
+                : std::string{};
+        snap.pageItems.reserve(liveCandidates_.size());
+        for (size_t i = 0; i < liveCandidates_.size(); ++i) {
+            snap.pageItems.push_back({liveCandidates_[i].word, {}});
+            if (!curWord.empty() && liveCandidates_[i].word == curWord) {
+                snap.cursorInPage = i;
+            }
         }
     } else if (!candidates_.empty() &&
                (mode_ == EzMode::SHOWING ||

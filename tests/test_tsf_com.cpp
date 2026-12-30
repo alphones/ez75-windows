@@ -71,6 +71,18 @@ void testKeyTranslation() {
     assert(alt2.unicode == '2');
     std::memset(state, 0, sizeof(state));
 
+    // Ctrl+, / Ctrl+. / Ctrl+; / Ctrl+' resolve punctuation while preserving ctrl=true
+    state[VK_CONTROL] = 0x80;
+    auto ctrlComma = translateWinKeyToEzKeyEvent(VK_OEM_COMMA, 0, state, hkl);
+    assert(ctrlComma.ctrl && !ctrlComma.alt && ctrlComma.unicode == ',');
+    auto ctrlDot = translateWinKeyToEzKeyEvent(VK_OEM_PERIOD, 0, state, hkl);
+    assert(ctrlDot.ctrl && !ctrlDot.alt && ctrlDot.unicode == '.');
+    auto ctrlSemi = translateWinKeyToEzKeyEvent(VK_OEM_1, 0, state, hkl);
+    assert(ctrlSemi.ctrl && !ctrlSemi.alt && ctrlSemi.unicode == ';');
+    auto ctrlApos = translateWinKeyToEzKeyEvent(VK_OEM_7, 0, state, hkl);
+    assert(ctrlApos.ctrl && !ctrlApos.alt && ctrlApos.unicode == '\'');
+    std::memset(state, 0, sizeof(state));
+
     // ShiftTapDetector
     ShiftTapDetector detector;
     detector.onKeyDown(VK_LSHIFT);

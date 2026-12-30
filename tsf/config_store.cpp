@@ -75,10 +75,8 @@ const char *sentenceModeToString(SentenceMode m) {
     case SentenceMode::Off:
         return "Off";
     case SentenceMode::ContinuousStream:
-        return "ContinuousStream";
-    case SentenceMode::SpacedSentence:
     default:
-        return "SpacedSentence";
+        return "ContinuousStream";
     }
 }
 
@@ -86,10 +84,7 @@ SentenceMode stringToSentenceMode(const std::string &s) {
     if (s == "Off") {
         return SentenceMode::Off;
     }
-    if (s == "ContinuousStream") {
-        return SentenceMode::ContinuousStream;
-    }
-    return SentenceMode::SpacedSentence;
+    return SentenceMode::ContinuousStream;
 }
 
 const char *toggleKeyToString(ToggleKeyMode m) {

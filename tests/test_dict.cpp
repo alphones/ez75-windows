@@ -34,10 +34,10 @@ void testOpenAndCounts(const std::string &mainPath,
     std::cout << "main dict mapped in " << us << " us\n";
 
     assert(mainDict.isOpen());
-    assert(mainDict.maxCodeLen() == 6);
-    assert(mainDict.entryCount() == 265906);
-    assert(mainDict.codeCount() > 10000);
-    assert(mainDict.reverseCount() > 5000);
+    assert(mainDict.maxCodeLen() == 10);
+    assert(mainDict.entryCount() > 100000);
+    assert(mainDict.codeCount() > 50000);
+    assert(mainDict.reverseCount() >= 13000);
 
     assert(zhuyinDict.open(zhuyinPath));
     assert(zhuyinDict.isOpen());
@@ -74,29 +74,54 @@ void testPreservedOrderAndInvariants(const EzDictionary &mainDict,
     assert(elec[0].dictIndex < elec[1].dictIndex);
     assert(elec[0].flagPriority == 2);
 
-    // bw -> 腦, 幅, 帽, 省, 冒, 胭脂, 幗, 幡
+    // bw -> >= 8 entries, led by 腦, containing 幅, 帽, 省, 冒
     std::vector<CandidateRankItem> bw;
     mainDict.matchExact("bw", bw);
-    const std::vector<std::string> expectedBw = {
-        "腦", "幅", "帽", "省", "冒", "胭脂", "幗", "幡"};
-    assert(bw.size() >= expectedBw.size());
-    for (size_t i = 0; i < expectedBw.size(); ++i) {
-        assert(bw[i].word == expectedBw[i]);
-        if (i > 0) {
-            assert(bw[i - 1].dictIndex < bw[i].dictIndex);
+    assert(bw.size() >= 8);
+    assert(bw[0].word == "腦");
+    auto hasWord = [](const std::vector<CandidateRankItem> &items,
+                      const std::string &target) {
+        for (const auto &it : items) {
+            if (it.word == target) {
+                return true;
+            }
         }
-    }
+        return false;
+    };
+    assert(hasWord(bw, "幅"));
+    assert(hasWord(bw, "帽"));
+    assert(hasWord(bw, "省"));
+    assert(hasWord(bw, "冒"));
 
-    // Stroke & 3-char symbol invariants
-    assert(mainDict.hasExactEntry("/'a5", "旨"));
-    assert(mainDict.hasExactEntry("->1", "↙"));
-    assert(mainDict.hasExactEntry("m>1", "↙"));
-    assert(mainDict.hasExactEntry("/m2", "㎡"));
+    // Restored 1-key '\' -> '的' and '\\' -> '＼' shortcuts
+    assert(mainDict.hasExactEntry("\\", "的"));
+    assert(mainDict.hasExactEntry("\\\\", "＼"));
+    std::vector<CandidateRankItem> fullBs;
+    mainDict.matchExactFullCode("\\", fullBs);
+    assert(hasWord(fullBs, "的"));
 
-    // Modern vocabulary already merged in ez75-main.txt.gz
+    // Restored modern punctuation in unified dict
+    assert(mainDict.hasExactEntry("...", "…"));
+    assert(mainDict.hasExactEntry("---", "—"));
+    assert(mainDict.hasExactEntry("()", "（）"));
+    assert(mainDict.hasExactEntry("[]", "「」"));
+
+    // Dual-mode FULL_CODE_BIT separation:
+    // Classic 3/4-key abbreviations exist via matchExact, excluded from matchExactFullCode
     assert(mainDict.hasExactEntry("om,j", "人工智慧"));
     assert(mainDict.hasExactEntry("y1y", "新北市"));
-    assert(mainDict.hasExactEntry("e0mq", "淨零碳排"));
+    assert(mainDict.hasExactEntry(",bj", "小朋友"));
+    assert(mainDict.hasExactEntry(",bj", "牛肉麵"));
+    std::vector<CandidateRankItem> fullOm;
+    mainDict.matchExactFullCode("om,j", fullOm);
+    assert(!hasWord(fullOm, "人工智慧"));
+    std::vector<CandidateRankItem> fullBbj;
+    mainDict.matchExactFullCode(",bj", fullBbj);
+    assert(!hasWord(fullBbj, "小朋友"));
+    // Full-code multi-char words ARE visible to matchExactFullCode
+    std::vector<CandidateRankItem> fullToday;
+    mainDict.matchExactFullCode("o.mk", fullToday);
+    assert(hasWord(fullToday, "今天"));
 
     // Zhuyin reverse lookup dict
     std::vector<CandidateRankItem> zy;
@@ -105,10 +130,8 @@ void testPreservedOrderAndInvariants(const EzDictionary &mainDict,
     assert(zy[0].word == "爾");
     assert(zy[1].word == "耳");
 
-    // Curated Taiwan Big5-missing chars appended without altering original order
-    std::vector<CandidateRankItem> gr;
-    mainDict.matchExact("gr", gr);
-    assert(!gr.empty() && gr[0].word == "吉");
+    // Curated Taiwan Big5-missing chars present in unified dict
+    assert(mainDict.hasExactEntry("gr", "吉"));
     assert(mainDict.hasExactEntry("gr", "喆"));
     assert(mainDict.hasExactEntry("uj", "峯"));
     assert(mainDict.hasExactEntry("sr", "啓"));

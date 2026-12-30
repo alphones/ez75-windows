@@ -260,6 +260,45 @@ void CandidateWindow::releaseResources() {
 void CandidateWindow::measureLayout(float &outWidthDip, float &outHeightDip) {
     ensureD2DFactories();
 
+    if (ui_.compactHorizontalStrip && !ui_.pageItems.empty()) {
+        constexpr float kPillPadX = 8.0f;
+        constexpr float kPillGap = 4.0f;
+        constexpr float kPillHeight = 26.0f;
+        constexpr float kStripIdxW = 14.0f;
+
+        float x = kPadX;
+        rowRects_.clear();
+        rowRects_.reserve(ui_.pageItems.size());
+        for (size_t i = 0; i < ui_.pageItems.size(); ++i) {
+            if (i > 0) {
+                x += kPillGap;
+            }
+            const std::wstring wordW = utf8ToWide(ui_.pageItems[i].word);
+            const float textW =
+                measureTextWidth(dwriteFactory_, itemFormat_, wordW);
+            const float pillW = kPillPadX * 2.0f + kStripIdxW + textW;
+            rowRects_.push_back(
+                D2D1::RectF(x, kPadY, x + pillW, kPadY + kPillHeight));
+            x += pillW;
+        }
+
+        const bool hasFooter = !ui_.auxDownUtf8.empty();
+        float footerW = 0.0f;
+        if (hasFooter) {
+            footerW = measureTextWidth(dwriteFactory_, metaFormat_,
+                                       utf8ToWide(ui_.auxDownUtf8)) +
+                      kPadX * 2.0f;
+        }
+        outWidthDip =
+            std::clamp((std::max)(x + kPadX, footerW), kMinWidthDip, 640.0f);
+        float y = kPadY + kPillHeight;
+        if (hasFooter) {
+            y += kFooterGap + 1.0f + kFooterGap + kFooterHeight;
+        }
+        outHeightDip = (std::max)(32.0f, y + kPadY);
+        return;
+    }
+
     float maxRowContent = 0.0f;
     for (const auto &item : ui_.pageItems) {
         const std::wstring wordW = utf8ToWide(item.word);
@@ -380,46 +419,87 @@ void CandidateWindow::paint() {
     ID2D1SolidColorBrush *brush = nullptr;
     if (SUCCEEDED(renderTarget_->CreateSolidColorBrush(pal.text, &brush)) &&
         brush != nullptr) {
-        // Draw candidate rows
-        for (size_t i = 0; i < ui_.pageItems.size() && i < rowRects_.size();
-             ++i) {
-            const D2D1_RECT_F &rc = rowRects_[i];
-            const bool isSelected = (i == ui_.cursorInPage);
-            const bool isHovered = (static_cast<int>(i) == hoveredRow_);
+        if (ui_.compactHorizontalStrip && !ui_.pageItems.empty()) {
+            // Draw horizontal pill strip
+            for (size_t i = 0; i < ui_.pageItems.size() && i < rowRects_.size();
+                 ++i) {
+                const D2D1_RECT_F &rc = rowRects_[i];
+                const bool isSelected = (i == ui_.cursorInPage);
+                const bool isHovered = (static_cast<int>(i) == hoveredRow_);
 
-            if (isSelected || isHovered) {
-                brush->SetColor(isSelected ? pal.selectedBg : pal.hoverBg);
-                const D2D1_ROUNDED_RECT rr =
-                    D2D1::RoundedRect(rc, kRowCornerRadius, kRowCornerRadius);
-                renderTarget_->FillRoundedRectangle(rr, brush);
-                if (isSelected) {
-                    brush->SetColor(pal.accent);
-                    const D2D1_ROUNDED_RECT bar = D2D1::RoundedRect(
-                        D2D1::RectF(rc.left, rc.top + 5.0f,
-                                    rc.left + kAccentBarWidth,
-                                    rc.bottom - 5.0f),
-                        1.5f, 1.5f);
-                    renderTarget_->FillRoundedRectangle(bar, brush);
+                if (isSelected || isHovered) {
+                    brush->SetColor(isSelected ? pal.selectedBg : pal.hoverBg);
+                    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
+                        rc, kRowCornerRadius, kRowCornerRadius);
+                    renderTarget_->FillRoundedRectangle(rr, brush);
+                    if (isSelected) {
+                        brush->SetColor(pal.accent);
+                        const D2D1_ROUNDED_RECT bar = D2D1::RoundedRect(
+                            D2D1::RectF(rc.left + 6.0f, rc.bottom - 2.5f,
+                                        rc.right - 6.0f, rc.bottom - 0.5f),
+                            1.0f, 1.0f);
+                        renderTarget_->FillRoundedRectangle(bar, brush);
+                    }
                 }
+
+                wchar_t idxBuf[2]{indexLabelChar(i), L'\0'};
+                brush->SetColor(isSelected ? pal.accent : pal.indexText);
+                const D2D1_RECT_F idxRc =
+                    D2D1::RectF(rc.left + 8.0f, rc.top, rc.left + 22.0f,
+                                rc.bottom);
+                renderTarget_->DrawText(idxBuf, 1, metaFormat_, idxRc, brush);
+
+                const std::wstring wordW = utf8ToWide(ui_.pageItems[i].word);
+                brush->SetColor(pal.text);
+                const D2D1_RECT_F wordRc =
+                    D2D1::RectF(rc.left + 22.0f, rc.top, rc.right - 6.0f,
+                                rc.bottom);
+                renderTarget_->DrawText(wordW.c_str(),
+                                        static_cast<UINT32>(wordW.size()),
+                                        itemFormat_, wordRc, brush);
             }
+        } else {
+            // Draw candidate rows
+            for (size_t i = 0; i < ui_.pageItems.size() && i < rowRects_.size();
+                 ++i) {
+                const D2D1_RECT_F &rc = rowRects_[i];
+                const bool isSelected = (i == ui_.cursorInPage);
+                const bool isHovered = (static_cast<int>(i) == hoveredRow_);
 
-            // Index label (1..9, 0)
-            wchar_t idxBuf[2]{indexLabelChar(i), L'\0'};
-            brush->SetColor(isSelected ? pal.accent : pal.indexText);
-            const D2D1_RECT_F idxRc =
-                D2D1::RectF(rc.left + 8.0f, rc.top,
-                            rc.left + 8.0f + kIndexColWidth, rc.bottom);
-            renderTarget_->DrawText(idxBuf, 1, metaFormat_, idxRc, brush);
+                if (isSelected || isHovered) {
+                    brush->SetColor(isSelected ? pal.selectedBg : pal.hoverBg);
+                    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
+                        rc, kRowCornerRadius, kRowCornerRadius);
+                    renderTarget_->FillRoundedRectangle(rr, brush);
+                    if (isSelected) {
+                        brush->SetColor(pal.accent);
+                        const D2D1_ROUNDED_RECT bar = D2D1::RoundedRect(
+                            D2D1::RectF(rc.left, rc.top + 5.0f,
+                                        rc.left + kAccentBarWidth,
+                                        rc.bottom - 5.0f),
+                            1.5f, 1.5f);
+                        renderTarget_->FillRoundedRectangle(bar, brush);
+                    }
+                }
 
-            // Candidate text
-            const std::wstring wordW = utf8ToWide(ui_.pageItems[i].word);
-            brush->SetColor(pal.text);
-            const D2D1_RECT_F wordRc = D2D1::RectF(
-                rc.left + 8.0f + kIndexColWidth, rc.top, rc.right - 6.0f,
-                rc.bottom);
-            renderTarget_->DrawText(wordW.c_str(),
-                                    static_cast<UINT32>(wordW.size()),
-                                    itemFormat_, wordRc, brush);
+                // Index label (1..9, 0)
+                wchar_t idxBuf[2]{indexLabelChar(i), L'\0'};
+                brush->SetColor(isSelected ? pal.accent : pal.indexText);
+                const D2D1_RECT_F idxRc =
+                    D2D1::RectF(rc.left + 8.0f, rc.top,
+                                rc.left + 8.0f + kIndexColWidth, rc.bottom);
+                renderTarget_->DrawText(idxBuf, 1, metaFormat_, idxRc, brush);
+
+                // Candidate text
+                const std::wstring wordW = utf8ToWide(ui_.pageItems[i].word);
+                brush->SetColor(pal.text);
+                const D2D1_RECT_F wordRc = D2D1::RectF(
+                    rc.left + 8.0f + kIndexColWidth, rc.top, rc.right - 6.0f,
+                    rc.bottom);
+                renderTarget_->DrawText(wordW.c_str(),
+                                        static_cast<UINT32>(wordW.size()),
+                                        itemFormat_, wordRc, brush);
+            }
         }
 
         // Footer (hint + page indicator)

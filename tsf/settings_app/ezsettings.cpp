@@ -164,12 +164,7 @@ void applySettingsToUi(AppState &st) {
     }
     SendMessageW(st.cbRadicalHint, CB_SETCURSEL, rhIdx, 0);
 
-    int smIdx = 1;
-    if (c.sentenceMode == SentenceMode::Off) {
-        smIdx = 0;
-    } else if (c.sentenceMode == SentenceMode::ContinuousStream) {
-        smIdx = 2;
-    }
+    int smIdx = (c.sentenceMode == SentenceMode::Off) ? 0 : 1;
     SendMessageW(st.cbSentenceMode, CB_SETCURSEL, smIdx, 0);
 
     int tkIdx = 0;
@@ -224,13 +219,8 @@ void readSettingsFromUi(AppState &st) {
     }
 
     sel = SendMessageW(st.cbSentenceMode, CB_GETCURSEL, 0, 0);
-    if (sel == 0) {
-        c.sentenceMode = SentenceMode::Off;
-    } else if (sel == 2) {
-        c.sentenceMode = SentenceMode::ContinuousStream;
-    } else {
-        c.sentenceMode = SentenceMode::SpacedSentence;
-    }
+    c.sentenceMode =
+        (sel == 0) ? SentenceMode::Off : SentenceMode::ContinuousStream;
 
     sel = SendMessageW(st.cbToggleKey, CB_GETCURSEL, 0, 0);
     if (sel == 1) {
@@ -406,14 +396,12 @@ void createControls(HWND hwnd, AppState &st, HINSTANCE hInst) {
                  reinterpret_cast<LPARAM>(L"一律顯示 (Always)"));
 
     y += 32;
-    makeLabel(L"連續整句猜字模式：", 20, y + 3, 210, 22);
+    makeLabel(L"輸入模式：", 20, y + 3, 210, 22);
     st.cbSentenceMode = makeCombo(240, y, 220, IDC_SENTENCE_MODE);
     SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"關閉（經典逐字詞模式）"));
+                 reinterpret_cast<LPARAM>(L"經典逐字詞模式（立即出字、支援縮寫詞）"));
     SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"空白分段整句（預設，支援縮寫詞）"));
-    SendMessageW(st.cbSentenceMode, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"無空白連續流（手機式連打）"));
+                 reinterpret_cast<LPARAM>(L"無空白連續流（手機式連打、自動猜字）"));
 
     y += 32;
     makeLabel(L"中／英切換快捷鍵：", 20, y + 3, 210, 22);

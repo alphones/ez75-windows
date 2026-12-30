@@ -358,6 +358,14 @@ void testDynamicPhraseSlicingFallback(const std::string &mainPath,
         }
         assert(found);
     }
+
+    // Classic mode caps exact match at 4 keys (6-key stream phrase must not match)
+    EzCoreEngine engCap;
+    assert(initClassic(engCap, mainPath, zhuyinPath));
+    typeCode(engCap, "o.mkmk");
+    auto rCap = engCap.handleKeyEvent(keySpecial(EzKeyEvent::SpecialKey::Space));
+    assert(rCap.ui.mode == EzMode::CODING);
+    assert(rCap.ui.auxDownUtf8 == "無符合字詞");
 }
 
 void testLearningBigramAutoPhraseAndPersistence(

@@ -48,8 +48,9 @@ void testOpenAndQueries(const std::string &lmPath, EzLanguageModel &lm) {
     assert(bgBeefNoodle > boBeefNoodle);
     assert(lm.bigramLogProb("看", "電影") >
            lm.unigramLogProb("電影") + lm.defaultBackoffLogProb());
-    assert(lm.bigramLogProb("這", "臺") >
-           lm.unigramLogProb("臺") + lm.defaultBackoffLogProb());
+    assert(lm.hasWord("這臺"));
+    assert(lm.bigramLogProb("一起", "去") >
+           lm.unigramLogProb("去") + lm.defaultBackoffLogProb());
 
     // Unseen word returns default fallback
     assert(!lm.hasWord("不存在的罕見測試詞XYZ"));

@@ -45,7 +45,7 @@ void testSettingsRoundTripAndClamping() {
     assert(def.core.autoPhraseThreshold == 2);
     assert(def.core.tempEnglishMode);
     assert(def.core.radicalHintMode == RadicalHintMode::Off);
-    assert(def.core.sentenceMode == SentenceMode::SpacedSentence);
+    assert(def.core.sentenceMode == SentenceMode::ContinuousStream);
     assert(def.toggleKey == ToggleKeyMode::Both);
 
     // Save non-default values
@@ -60,7 +60,7 @@ void testSettingsRoundTripAndClamping() {
     custom.core.autoPhraseThreshold = 4;
     custom.core.tempEnglishMode = false;
     custom.core.radicalHintMode = RadicalHintMode::Always;
-    custom.core.sentenceMode = SentenceMode::ContinuousStream;
+    custom.core.sentenceMode = SentenceMode::Off;
     custom.toggleKey = ToggleKeyMode::CtrlSpace;
 
     assert(saveSettings(path, custom, &mtime));
@@ -78,22 +78,24 @@ void testSettingsRoundTripAndClamping() {
     assert(loaded.core.autoPhraseThreshold == 4);
     assert(!loaded.core.tempEnglishMode);
     assert(loaded.core.radicalHintMode == RadicalHintMode::Always);
-    assert(loaded.core.sentenceMode == SentenceMode::ContinuousStream);
+    assert(loaded.core.sentenceMode == SentenceMode::Off);
     assert(loaded.toggleKey == ToggleKeyMode::CtrlSpace);
 
     // Same timestamp -> reloadSettingsIfChanged returns false
     assert(!reloadSettingsIfChanged(path, mtime2, loaded));
 
     // Corrupt JSON / out-of-range values clamp safely & fallback
+    // Legacy "SpacedSentence" cleanly maps to ContinuousStream
     {
         std::ofstream out(dir / "settings.json",
                           std::ios::binary | std::ios::trunc);
-        out << "{\"PageSize\": 99, \"AutoPhraseThreshold\": 1, \"Unknown\": [1,2,3], \"ToggleKey\": \"Shift\"}";
+        out << "{\"PageSize\": 99, \"AutoPhraseThreshold\": 1, \"Unknown\": [1,2,3], \"SentenceMode\": \"SpacedSentence\", \"ToggleKey\": \"Shift\"}";
     }
     EzWindowsSettings clamped;
     assert(loadSettings(path, clamped));
     assert(clamped.core.pageSize == 10);
     assert(clamped.core.autoPhraseThreshold == 2);
+    assert(clamped.core.sentenceMode == SentenceMode::ContinuousStream);
     assert(clamped.toggleKey == ToggleKeyMode::Shift);
 
     // Verify reload detects modified mtime

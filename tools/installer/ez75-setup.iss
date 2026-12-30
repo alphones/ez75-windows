@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef StageDir
@@ -103,6 +103,7 @@ begin
     RotateLockedFile(ExpandConstant('{app}\data\ez75-main.ezdict'));
     RotateLockedFile(ExpandConstant('{app}\data\ez75-zhuyin.ezdict'));
     RotateLockedFile(ExpandConstant('{app}\data\ez75-lm.ezlm'));
+    RotateLockedFile(ExpandConstant('{app}\data\ez75-synth.ezdict'));
     RotateLockedFile(ExpandConstant('{app}\ezsettings.exe'));
   end
   else if CurStep = ssPostInstall then

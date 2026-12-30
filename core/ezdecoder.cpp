@@ -12,9 +12,6 @@ namespace ez75 {
 namespace {
 
 constexpr size_t kBeamWidth = 8;
-constexpr size_t kMaxSingleTokenCands = 12;
-constexpr size_t kMaxMergeTokenCands = 8;
-constexpr size_t kMaxStreamSpanLen = 4;
 constexpr size_t kMaxStreamSpanCands = 10;
 constexpr double kNegInf = -1e18;
 constexpr double kLockedBonus = 100.0;
@@ -41,11 +38,6 @@ struct CandidateEdge {
     double staticScore = 0.0;
     double uniTotalScore = 0.0;
 };
-
-bool isNormalShortCode(const std::string &code) {
-    return !code.empty() && code.size() <= 2 && code[0] != '\\' &&
-           code[0] != '/';
-}
 
 bool overlapsAnyLock(size_t s, size_t e,
                      const std::vector<LockedSpan> &locks) {
@@ -95,7 +87,7 @@ void precomputeEdge(CandidateEdge &edge, const EzDecoderContext &ctx,
     edge.charLen = utf8CharCount(edge.word);
     const double logRank = std::log10(1.0 + static_cast<double>(edge.dictRank));
 
-    double penalty = -0.35 - 0.08 * logRank;
+    double penalty = -0.20 - 0.08 * logRank;
     if (streamMode && edge.code.size() == 1 && edge.charLen == 1) {
         penalty -= 0.25;
     }
@@ -174,18 +166,6 @@ double scoreEdgeFromBeam(const BeamState &prev, const CandidateEdge &edge,
     }
 
     return base + edge.staticScore + ctxBonus;
-}
-
-double scoreEdge(const std::string &prevWord, const CandidateEdge &edge,
-                 const EzDecoderContext &ctx, bool streamMode) {
-    CandidateEdge tmp = edge;
-    precomputeEdge(tmp, ctx, streamMode);
-    BeamState prev;
-    prev.word = prevWord;
-    if (ctx.lm != nullptr && ctx.lm->isOpen() && !prevWord.empty()) {
-        prev.lmWordId = ctx.lm->wordId(prevWord);
-    }
-    return scoreEdgeFromBeam(prev, tmp, ctx);
 }
 
 std::vector<CandidateEdge> dedupAndPruneEdges(
@@ -292,14 +272,18 @@ std::string renderRawCode(const std::string &code) {
 
 bool lookupCodeWithFallbacks(const std::string &code,
                              const EzDecoderContext &ctx,
-                             std::vector<CandidateRankItem> &out) {
+                             std::vector<CandidateRankItem> &out,
+                             size_t maxExactCodeLen) {
     out.clear();
     if (ctx.mainDict == nullptr || code.empty()) {
         return false;
     }
 
-    // Stage 1: Main dictionary exact match + runtime auto-phrase overlay
-    ctx.mainDict->matchExact(code, out, 0, 2, true);
+    // Stage 1: Unified dictionary exact match + runtime auto-phrase overlay
+    // (capped at maxExactCodeLen so Classic mode ignores 5..10-key stream words)
+    if (code.size() <= maxExactCodeLen) {
+        ctx.mainDict->matchExact(code, out, 0, 2, true);
+    }
 
     // Stage 2: Lazy-loaded zhuyin single-char reverse lookup for '\' prefix
     if (code.size() > 1 && code[0] == '\\') {
@@ -343,101 +327,6 @@ bool lookupCodeWithFallbacks(const std::string &code,
 }
 
 std::vector<DecodedSegment>
-decodeTokens(const std::vector<std::string> &tokens,
-             const std::vector<LockedSpan> &lockedSpans,
-             const std::string &prevContextWord, const EzDecoderContext &ctx) {
-    const size_t n = tokens.size();
-    if (n == 0) {
-        return {};
-    }
-
-    const uint32_t prevCtxId =
-        (ctx.lm != nullptr && ctx.lm->isOpen() && !prevContextWord.empty())
-            ? ctx.lm->wordId(prevContextWord)
-            : EzLanguageModel::kInvalidWordId;
-
-    std::vector<std::vector<BeamState>> dp(n + 1);
-    dp[0].push_back({0.0, prevContextWord, prevCtxId, 0, 0, {}, false, false});
-
-    std::vector<CandidateRankItem> tmpItems;
-    for (size_t i = 0; i < n; ++i) {
-        if (dp[i].empty()) {
-            continue;
-        }
-        pruneBeam(dp[i]);
-        const auto &beam = dp[i];
-
-        // Inject forced locked edges starting at i
-        for (const auto &lk : lockedSpans) {
-            if (lk.startPos == i && lk.endPos > i && lk.endPos <= n) {
-                const uint32_t lkId =
-                    (ctx.lm != nullptr && ctx.lm->isOpen())
-                        ? ctx.lm->wordId(lk.word)
-                        : EzLanguageModel::kInvalidWordId;
-                for (size_t b = 0; b < beam.size(); ++b) {
-                    dp[lk.endPos].push_back({beam[b].score + kLockedBonus,
-                                             lk.word, lkId, i, b, lk.code, true,
-                                             false});
-                }
-            }
-        }
-
-        // Single-token edge [i, i+1)
-        const std::string &tok = tokens[i];
-        lookupCodeWithFallbacks(tok, ctx, tmpItems);
-        auto singleEdges =
-            dedupAndPruneEdges(tok, tmpItems, ctx, false, kMaxSingleTokenCands);
-        bool addedValidSingle = false;
-        for (const auto &edge : singleEdges) {
-            if (violatesLock(i, i + 1, edge.word, lockedSpans)) {
-                continue;
-            }
-            addedValidSingle = true;
-            for (size_t b = 0; b < beam.size(); ++b) {
-                const double s =
-                    beam[b].score + scoreEdgeFromBeam(beam[b], edge, ctx);
-                dp[i + 1].push_back({s, edge.word, edge.lmWordId, i, b,
-                                     edge.code, false, false});
-            }
-        }
-
-        // Raw fallback [i, i+1) if no valid single-token edge and not covered by a lock
-        if (!addedValidSingle && !overlapsAnyLock(i, i + 1, lockedSpans)) {
-            const std::string rawText = renderRawCode(tok);
-            dp[i + 1].push_back({beam[0].score - 20.0, rawText,
-                                 EzLanguageModel::kInvalidWordId, i, 0, tok,
-                                 false, true});
-        }
-
-        // Auto-merge 2-token edge [i, i+2)
-        if (i + 1 < n && ctx.mainDict != nullptr && isNormalShortCode(tok) &&
-            isNormalShortCode(tokens[i + 1])) {
-            const std::string merged = tok + tokens[i + 1];
-            tmpItems.clear();
-            ctx.mainDict->matchExact(merged, tmpItems, 0, 2, true);
-            if (!tmpItems.empty()) {
-                auto mergeEdges = dedupAndPruneEdges(
-                    merged, tmpItems, ctx, false, kMaxMergeTokenCands, true);
-                for (const auto &edge : mergeEdges) {
-                    if (violatesLock(i, i + 2, edge.word, lockedSpans)) {
-                        continue;
-                    }
-                    for (size_t b = 0; b < beam.size(); ++b) {
-                        const double s =
-                            beam[b].score +
-                            scoreEdgeFromBeam(beam[b], edge, ctx);
-                        dp[i + 2].push_back({s, edge.word, edge.lmWordId, i, b,
-                                             edge.code, false, false});
-                    }
-                }
-            }
-        }
-    }
-
-    return backtrackBeam(dp, n);
-}
-
-std::vector<DecodedSegment>
 decodeStream(const std::string &stream,
              const std::vector<LockedSpan> &lockedSpans,
              const std::string &prevContextWord, const EzDecoderContext &ctx) {
@@ -477,9 +366,12 @@ decodeStream(const std::string &stream,
             }
         }
 
-        // Full-code span edges [i, i+L) for L = 1..4
-        if (ctx.mainDict != nullptr) {
-            const size_t maxL = (std::min)(kMaxStreamSpanLen, n - i);
+        // Full-code span edges [i, i+L) using unified mainDict (up to 10 keys, FULL_CODE_BIT only)
+        if (ctx.mainDict != nullptr && ctx.mainDict->isOpen()) {
+            const size_t maxSpan =
+                (std::min)(static_cast<size_t>(ctx.mainDict->maxCodeLen()),
+                           static_cast<size_t>(10));
+            const size_t maxL = (std::min)(maxSpan, n - i);
             for (size_t L = 1; L <= maxL; ++L) {
                 const std::string sub = stream.substr(i, L);
                 tmpItems.clear();
@@ -516,98 +408,26 @@ decodeStream(const std::string &stream,
     return backtrackBeam(dp, n);
 }
 
-std::vector<SegmentCandidate> queryTokenSegmentCandidates(
-    const std::vector<std::string> &tokens, size_t segStart, size_t segEnd,
-    const std::vector<LockedSpan> &lockedSpans,
-    const std::string &prevContextWord, const EzDecoderContext &ctx) {
-    if (segStart >= tokens.size() || segEnd <= segStart ||
-        segEnd > tokens.size()) {
-        return {};
-    }
-
-    std::vector<SegmentCandidate> primary;
-    std::vector<SegmentCandidate> alt;
-    std::unordered_set<std::string> seenKey;
-
-    auto addItems = [&](size_t s, size_t e, const std::string &code,
-                        const std::vector<CandidateRankItem> &items,
-                        bool multiCharOnly,
-                        std::vector<SegmentCandidate> &dst) {
-        uint32_t rank = 0;
-        for (const auto &it : items) {
-            if (multiCharOnly && utf8CharCount(it.word) < 2) {
-                ++rank;
-                continue;
-            }
-            const std::string k = it.word + "\x1f" + std::to_string(e);
-            if (!seenKey.insert(k).second) {
-                ++rank;
-                continue;
-            }
-            CandidateEdge edge{code, it.word, rank, it.flagPriority, false};
-            const double sc = scoreEdge(prevContextWord, edge, ctx, false);
-            dst.push_back({s, e, code, it.word, sc, false});
-            ++rank;
-        }
-    };
-
-    // Exact active span [segStart, segEnd)
-    std::string activeCode;
-    for (size_t i = segStart; i < segEnd; ++i) {
-        activeCode += tokens[i];
-    }
-    std::vector<CandidateRankItem> items;
-    if (segEnd - segStart == 1) {
-        lookupCodeWithFallbacks(activeCode, ctx, items);
-    } else if (ctx.mainDict != nullptr) {
-        ctx.mainDict->matchExact(activeCode, items, 0, 2, true);
-    }
-    addItems(segStart, segEnd, activeCode, items, false, primary);
-
-    // Alternative lengths: offer 2-token merge when on 1 token, or 1-token split when on 2 tokens
-    if (segEnd - segStart == 1 && segStart + 1 < tokens.size() &&
-        ctx.mainDict != nullptr && isNormalShortCode(tokens[segStart]) &&
-        isNormalShortCode(tokens[segStart + 1]) &&
-        !overlapsOtherLock(segStart, segStart + 2, segStart, segEnd,
-                           lockedSpans)) {
-        const std::string merged = tokens[segStart] + tokens[segStart + 1];
-        items.clear();
-        ctx.mainDict->matchExact(merged, items, 0, 2, true);
-        addItems(segStart, segStart + 2, merged, items, true, alt);
-    } else if (segEnd - segStart == 2 &&
-               !overlapsOtherLock(segStart, segStart + 1, segStart, segEnd,
-                                  lockedSpans)) {
-        lookupCodeWithFallbacks(tokens[segStart], ctx, items);
-        addItems(segStart, segStart + 1, tokens[segStart], items, false, alt);
-    }
-
-    auto cmp = [](const SegmentCandidate &a, const SegmentCandidate &b) {
-        return a.score > b.score;
-    };
-    std::stable_sort(primary.begin(), primary.end(), cmp);
-    std::stable_sort(alt.begin(), alt.end(), cmp);
-
-    primary.insert(primary.end(), alt.begin(), alt.end());
-    if (primary.empty()) {
-        primary.push_back(
-            {segStart, segEnd, activeCode, renderRawCode(activeCode), -20.0,
-             true});
-    }
-    return primary;
-}
-
 std::vector<SegmentCandidate> queryStreamSegmentCandidates(
     const std::string &stream, size_t segStart, size_t segEnd,
     const std::vector<LockedSpan> &lockedSpans,
-    const std::string &prevContextWord, const EzDecoderContext &ctx) {
-    if (ctx.mainDict == nullptr || segStart >= stream.size() ||
-        segEnd <= segStart || segEnd > stream.size()) {
+    const std::string &prevContextWord, const EzDecoderContext &ctx,
+    bool includeAltLengths) {
+    if (ctx.mainDict == nullptr || !ctx.mainDict->isOpen() ||
+        segStart >= stream.size() || segEnd <= segStart ||
+        segEnd > stream.size()) {
         return {};
     }
 
     std::vector<SegmentCandidate> primary;
     std::vector<SegmentCandidate> alt;
     std::unordered_set<std::string> seenKey;
+
+    BeamState prevState;
+    prevState.word = prevContextWord;
+    if (ctx.lm != nullptr && ctx.lm->isOpen() && !prevContextWord.empty()) {
+        prevState.lmWordId = ctx.lm->wordId(prevContextWord);
+    }
 
     auto addItems = [&](size_t e, const std::string &code,
                         const std::vector<CandidateRankItem> &items,
@@ -620,35 +440,40 @@ std::vector<SegmentCandidate> queryStreamSegmentCandidates(
                 continue;
             }
             CandidateEdge edge{code, it.word, rank, it.flagPriority, false};
-            const double sc = scoreEdge(prevContextWord, edge, ctx, true);
+            precomputeEdge(edge, ctx, true);
+            const double sc = scoreEdgeFromBeam(prevState, edge, ctx);
             dst.push_back({segStart, e, code, it.word, sc, false});
             ++rank;
         }
     };
 
-    // Exact active span [segStart, segEnd) with full dictionary lookup
+    // Exact active span [segStart, segEnd) with FULL_CODE_BIT only
     const size_t activeLen = segEnd - segStart;
     const std::string activeCode = stream.substr(segStart, activeLen);
     std::vector<CandidateRankItem> items;
-    ctx.mainDict->matchExact(activeCode, items, 0, 2, true);
+    ctx.mainDict->matchExactFullCode(activeCode, items, 0, 2, true);
     addItems(segEnd, activeCode, items, primary);
 
-    // Alternative lengths 4, 3, 2, 1 starting at segStart
-    const size_t maxL =
-        (std::min)(kMaxStreamSpanLen, stream.size() - segStart);
-    for (size_t L = maxL; L >= 1; --L) {
-        if (L == activeLen) {
-            continue;
+    // Alternative lengths maxSpan..1 starting at segStart
+    if (includeAltLengths) {
+        const size_t maxSpan =
+            (std::min)(static_cast<size_t>(ctx.mainDict->maxCodeLen()),
+                       static_cast<size_t>(10));
+        const size_t maxL = (std::min)(maxSpan, stream.size() - segStart);
+        for (size_t L = maxL; L >= 1; --L) {
+            if (L == activeLen) {
+                continue;
+            }
+            const size_t altEnd = segStart + L;
+            if (overlapsOtherLock(segStart, altEnd, segStart, segEnd,
+                                  lockedSpans)) {
+                continue;
+            }
+            const std::string sub = stream.substr(segStart, L);
+            items.clear();
+            ctx.mainDict->matchExactFullCode(sub, items, 0, 2, true);
+            addItems(altEnd, sub, items, alt);
         }
-        const size_t altEnd = segStart + L;
-        if (overlapsOtherLock(segStart, altEnd, segStart, segEnd,
-                              lockedSpans)) {
-            continue;
-        }
-        const std::string sub = stream.substr(segStart, L);
-        items.clear();
-        ctx.mainDict->matchExactFullCode(sub, items, 0, 2, true);
-        addItems(altEnd, sub, items, alt);
     }
 
     auto cmp = [](const SegmentCandidate &a, const SegmentCandidate &b) {

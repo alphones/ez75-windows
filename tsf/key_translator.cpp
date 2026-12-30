@@ -106,7 +106,13 @@ EzKeyEvent translateWinKeyToEzKeyEvent(WPARAM wParam, LPARAM lParam,
 
     // When Alt is held without Ctrl/Win, clear Ctrl/Alt bits so ToUnicodeEx
     // resolves Alt+1..9/0 to ASCII digit characters for quick selection.
-    if (ev.alt && !ev.ctrl && !ev.win) {
+    // Also clear Ctrl for the 4 unambiguous sentence punctuation shortcuts
+    // (Ctrl+, / Ctrl+. / Ctrl+; / Ctrl+') while preserving ev.ctrl = true.
+    const bool isCtrlPunctVk =
+        ev.ctrl && !ev.alt && !ev.win &&
+        (vk == VK_OEM_COMMA || vk == VK_OEM_PERIOD || vk == VK_OEM_1 ||
+         vk == VK_OEM_7);
+    if ((ev.alt && !ev.ctrl && !ev.win) || isCtrlPunctVk) {
         tempState[VK_CONTROL] = 0;
         tempState[VK_LCONTROL] = 0;
         tempState[VK_RCONTROL] = 0;

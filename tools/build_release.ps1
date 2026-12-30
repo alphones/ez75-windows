@@ -3,7 +3,7 @@
   Build, test, and package Ez75 2027 (x64 + x86 WOW64) Windows release artifacts.
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [string]$PythonExe = "",
     [string]$CMakeExe = "",
     [string]$CTestExe = "",

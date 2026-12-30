@@ -43,7 +43,7 @@ jobs:
       - name: Package dual-arch installer, portable zip, and SHA256SUMS
         shell: pwsh
         run: |
-          $ver = "1.0.0"
+          $ver = "1.1.0"
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $ver = $env:GITHUB_REF.Substring("refs/tags/v".Length)
           }

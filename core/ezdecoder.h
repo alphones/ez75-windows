@@ -13,7 +13,7 @@
 namespace ez75 {
 
 struct DecodedSegment {
-    size_t startPos = 0; // token index (SpacedSentence) or byte offset (ContinuousStream)
+    size_t startPos = 0; // byte offset in ContinuousStream
     size_t endPos = 0;
     std::string code;
     std::string word;
@@ -48,28 +48,20 @@ struct EzDecoderContext {
 };
 
 std::vector<DecodedSegment>
-decodeTokens(const std::vector<std::string> &tokens,
-             const std::vector<LockedSpan> &lockedSpans,
-             const std::string &prevContextWord, const EzDecoderContext &ctx);
-
-std::vector<DecodedSegment>
 decodeStream(const std::string &stream,
              const std::vector<LockedSpan> &lockedSpans,
              const std::string &prevContextWord, const EzDecoderContext &ctx);
 
-std::vector<SegmentCandidate> queryTokenSegmentCandidates(
-    const std::vector<std::string> &tokens, size_t segStart, size_t segEnd,
-    const std::vector<LockedSpan> &lockedSpans,
-    const std::string &prevContextWord, const EzDecoderContext &ctx);
-
 std::vector<SegmentCandidate> queryStreamSegmentCandidates(
     const std::string &stream, size_t segStart, size_t segEnd,
     const std::vector<LockedSpan> &lockedSpans,
-    const std::string &prevContextWord, const EzDecoderContext &ctx);
+    const std::string &prevContextWord, const EzDecoderContext &ctx,
+    bool includeAltLengths = true);
 
 bool lookupCodeWithFallbacks(const std::string &code,
                              const EzDecoderContext &ctx,
-                             std::vector<CandidateRankItem> &out);
+                             std::vector<CandidateRankItem> &out,
+                             size_t maxExactCodeLen = 4);
 
 } // namespace ez75
 

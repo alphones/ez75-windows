@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ez75windows VERSION 1.0.0 LANGUAGES CXX)
+project(ez75windows VERSION 1.1.0 LANGUAGES CXX)
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -39,15 +39,18 @@ set(EZDICT_ZHUYIN "${EZDICT_DIR}/ez75-zhuyin.ezdict")
 set(EZDICT_LM "${EZDICT_DIR}/ez75-lm.ezlm")
 set(EZDICT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezdict.py")
 set(EZLM_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezlm.py")
+set(EZSYNTH_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ezsynth.py")
 
 add_custom_command(
     OUTPUT "${EZDICT_MAIN}"
-    COMMAND "${Python3_EXECUTABLE}" "${EZDICT_SCRIPT}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-main.txt.gz"
+    COMMAND "${Python3_EXECUTABLE}" "${EZSYNTH_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-chars.txt.gz"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-lm.txt.gz"
             "${EZDICT_MAIN}"
-    DEPENDS "${EZDICT_SCRIPT}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-main.txt.gz"
-    COMMENT "Compiling ez75-main.ezdict"
+    DEPENDS "${EZSYNTH_SCRIPT}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-chars.txt.gz"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/ez75-lm.txt.gz"
+    COMMENT "Synthesizing unified ez75-main.ezdict"
     VERBATIM
 )
 
