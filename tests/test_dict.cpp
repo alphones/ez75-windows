@@ -35,13 +35,13 @@ void testOpenAndCounts(const std::string &mainPath,
 
     assert(mainDict.isOpen());
     assert(mainDict.maxCodeLen() == 6);
-    assert(mainDict.entryCount() == 265811);
+    assert(mainDict.entryCount() == 265906);
     assert(mainDict.codeCount() > 10000);
     assert(mainDict.reverseCount() > 5000);
 
     assert(zhuyinDict.open(zhuyinPath));
     assert(zhuyinDict.isOpen());
-    assert(zhuyinDict.entryCount() == 37377);
+    assert(zhuyinDict.entryCount() == 37565);
 }
 
 void testKeyCodeBitmap(const EzDictionary &mainDict) {
@@ -104,11 +104,34 @@ void testPreservedOrderAndInvariants(const EzDictionary &mainDict,
     assert(zy.size() >= 5);
     assert(zy[0].word == "爾");
     assert(zy[1].word == "耳");
+
+    // Curated Taiwan Big5-missing chars appended without altering original order
+    std::vector<CandidateRankItem> gr;
+    mainDict.matchExact("gr", gr);
+    assert(!gr.empty() && gr[0].word == "吉");
+    assert(mainDict.hasExactEntry("gr", "喆"));
+    assert(mainDict.hasExactEntry("uj", "峯"));
+    assert(mainDict.hasExactEntry("sr", "啓"));
+    assert(mainDict.hasExactEntry("]j", "羣"));
+    assert(mainDict.hasExactEntry("3i", "綫"));
+    assert(mainDict.hasExactEntry("j9", "邨"));
+    assert(mainDict.hasExactEntry("tw", "着"));
+    assert(mainDict.hasExactEntry("xx", "双"));
+    assert(mainDict.hasExactEntry("o]", "舘"));
+    assert(mainDict.hasExactEntry("td", "菓"));
+    assert(mainDict.hasExactEntry(",0", "鷄"));
+    assert(mainDict.hasExactEntry("e0", "滙"));
+    assert(mainDict.hasExactEntry("t", "卄"));
+    assert(mainDict.hasExactEntry("eg", "坔"));
+    assert(mainDict.hasExactEntry("ob", "伃"));
+    assert(zhuyinDict.hasExactEntry("\\5k6", "喆"));
+    assert(zhuyinDict.hasExactEntry("\\5k", "喆"));
 }
 
 void testReverseLookup(const EzDictionary &mainDict) {
     assert(mainDict.lookupCharCode("電") == "6'");
     assert(mainDict.lookupCharCode("腦") == "bw");
+    assert(mainDict.lookupCharCode("喆") == "gr");
     std::string deCode = mainDict.lookupCharCode("的");
     assert(!deCode.empty());
     assert(deCode[0] != '\\');

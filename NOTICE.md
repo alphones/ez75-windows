@@ -20,6 +20,7 @@
   - `2026-12`（`ez75-fcitx5`）：還原原裝同碼字頻順序、增補台灣現代常用詞彙／現行行政區與標點（[data/ez75-modern-extra.txt](data/ez75-modern-extra.txt)）、移除靜態冗餘切字與 179 筆孤兒切字條目（保留 265,811 筆，改採執行期動態以詞定字）。
   - `2026-12-28`（`ez75-windows`）：轉換為 UTF-8 純文字 gzip 來源檔 [data/ez75-main.txt.gz](data/ez75-main.txt.gz)，並由 [tools/build_ezdict.py](tools/build_ezdict.py) 編譯為 Windows 唯讀記憶體映射格式 `ez75-main.ezdict`。
   - `2026-12-30`（`ez75-windows`）：於 [data/ez75-main.txt.gz](data/ez75-main.txt.gz) 檔案標頭加入授權與修改聲明，並於專案根目錄與所有發佈安裝包／可攜壓縮檔隨附原始 [ezphrase.txt](ezphrase.txt) 與本檔案。
+  - `2026-12-30`（`ez75-windows`）：增補 75 個台灣常見 Big5 缺字（見 [data/ez75-big5-extra.txt](data/ez75-big5-extra.txt)，含「喆」等人名／地名／招牌／異體字）至 [data/ez75-main.txt.gz](data/ez75-main.txt.gz)（`265,811 → 265,906` 筆）與 [data/ez75-zhuyin.txt.gz](data/ez75-zhuyin.txt.gz)（`37,377 → 37,565` 筆）尾端，保留原裝同碼字頻順序。
 - **責任自負聲明**：上述增補、刪減、編碼調整與格式轉換均由本專案維護者自負求證責任；若因求證不確實導致任何錯誤，概與原著作權人「輕鬆資訊企業社」無涉，不應損及原著作權人聲譽。
 
 ---
@@ -27,5 +28,5 @@
 ## 3. 獨立著作、第三方來源與非官方聲明（依公眾授權書第 2 條末段及附註第 4 點）
 
 - **非官方聲明**：本專案（輕鬆輸入法2027／`ez75-windows`）為社群開源衍生實作，**與輕鬆資訊企業社官方商業產品無任何從屬、代言或合作關係**。GPL 授權範圍依 [ezphrase.txt](ezphrase.txt) 僅限原釋出大詞庫及其衍生修改物，不及於輕鬆資訊企業社其他商業軟體產品。
-- **注音反查字典**：[data/ez75-zhuyin.txt.gz](data/ez75-zhuyin.txt.gz)（37,377 筆）係由 `libchewing`（LGPL-2.1-or-later）詞庫資料產生之獨立檔案，與輕鬆資訊大詞庫分離存放與編譯。
+- **注音反查字典**：[data/ez75-zhuyin.txt.gz](data/ez75-zhuyin.txt.gz)（37,565 筆，含 75 個增補 Big5 缺字對照）係由 `libchewing`（LGPL-2.1-or-later）詞庫資料產生之獨立檔案，與輕鬆資訊大詞庫分離存放與編譯。
 - **本專案程式碼**：`core/`、`tsf/`、`tools/`、`tests/` 為本專案獨立撰寫之自由軟體，依 [LICENSE](LICENSE)（GNU GPLv3）授權。

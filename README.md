@@ -22,10 +22,10 @@
 
 - **目標系統**：Windows 10 / Windows 11（同時提供 **x64** 與 **x86 WOW64** TSF COM DLL，支援傳統 Win32、Electron、Chromium 與 UWP / AppContainer 應用程式）。
 - **功能對齊（100% 相容 `ez75-fcitx5` `f05113a`）**：
-  - 原裝輕鬆字頻順序（265,811 筆主字典）＋ 動態以詞定字 Fallback
+  - 原裝輕鬆字頻順序（265,906 筆主字典，含 75 個增補台灣常見 Big5 缺字如「喆」）＋ 動態以詞定字 Fallback
   - 動態學詞排序（`MRU` / `Frequency` / `Off`）與上下文關聯排序（Bigram）
   - 連續 2–4 字中文新詞自動學詞（依輕鬆詞組規則產碼並即時生效）
-  - `\` 開頭大千式注音單字反查（37,377 筆注音對照，延遲載入）
+  - `\` 開頭大千式注音單字反查（37,565 筆注音對照，延遲載入）
   - 大寫字母臨時英文混打模式（`GitHub` / `VSCode` 不必切換中英）
   - 可選式字根反查提示（`Off` 預設 / `ReverseLookup` / `Always`）
   - 完整 10 項使用者設定＋Windows `ToggleKey`（支援左 `Shift` 單擊切換中／英與工作列 `中／英` 狀態指示）、跨平台相容 `ez75-learning.tsv` 匯入／匯出
