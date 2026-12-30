@@ -49,7 +49,8 @@ EzKeyEvent translateWinKeyToEzKeyEvent(WPARAM wParam, LPARAM lParam,
               isKeyDownState(keyboardState, VK_RCONTROL);
     ev.alt = isKeyDownState(keyboardState, VK_MENU) ||
              isKeyDownState(keyboardState, VK_LMENU) ||
-             isKeyDownState(keyboardState, VK_RMENU);
+             isKeyDownState(keyboardState, VK_RMENU) ||
+             ((lParam & (1L << 29)) != 0);
     ev.win = isKeyDownState(keyboardState, VK_LWIN) ||
              isKeyDownState(keyboardState, VK_RWIN);
 

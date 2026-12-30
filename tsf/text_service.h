@@ -87,6 +87,8 @@ private:
     void uninitKeyEventSink();
     void syncPreservedKeys();
     void uninitPreservedKeys();
+    void syncCandidateAltKeys();
+    void uninitCandidateAltKeys();
     void initLangBar();
     void uninitLangBar();
     void initDisplayAttributeAtom();
@@ -123,6 +125,7 @@ private:
     bool isChineseMode_ = true;
     bool leftShiftPreserved_ = false;
     bool ctrlSpacePreserved_ = false;
+    bool candidateAltPreserved_ = false;
     LeftShiftOnlyTracker leftShiftTracker_;
 
     EzWindowsSettings settings_;

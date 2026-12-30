@@ -20,6 +20,25 @@ constexpr TF_PRESERVEDKEY kPreservedCtrlSpace = {VK_SPACE, TF_MOD_CONTROL};
 constexpr wchar_t kDescLeftShift[] = L"Ez75 Toggle Chinese/English (Left Shift)";
 constexpr wchar_t kDescCtrlSpace[] = L"Ez75 Toggle Chinese/English (Ctrl+Space)";
 
+struct CandidateAltKeySpec {
+    const GUID *guid;
+    TF_PRESERVEDKEY key;
+    const wchar_t *desc;
+};
+
+constexpr CandidateAltKeySpec kCandidateAltKeys[10] = {
+    {&GUID_Ez75PreservedKeyAlt1, {'1', TF_MOD_ALT}, L"Ez75 Select Candidate 1 (Alt+1)"},
+    {&GUID_Ez75PreservedKeyAlt2, {'2', TF_MOD_ALT}, L"Ez75 Select Candidate 2 (Alt+2)"},
+    {&GUID_Ez75PreservedKeyAlt3, {'3', TF_MOD_ALT}, L"Ez75 Select Candidate 3 (Alt+3)"},
+    {&GUID_Ez75PreservedKeyAlt4, {'4', TF_MOD_ALT}, L"Ez75 Select Candidate 4 (Alt+4)"},
+    {&GUID_Ez75PreservedKeyAlt5, {'5', TF_MOD_ALT}, L"Ez75 Select Candidate 5 (Alt+5)"},
+    {&GUID_Ez75PreservedKeyAlt6, {'6', TF_MOD_ALT}, L"Ez75 Select Candidate 6 (Alt+6)"},
+    {&GUID_Ez75PreservedKeyAlt7, {'7', TF_MOD_ALT}, L"Ez75 Select Candidate 7 (Alt+7)"},
+    {&GUID_Ez75PreservedKeyAlt8, {'8', TF_MOD_ALT}, L"Ez75 Select Candidate 8 (Alt+8)"},
+    {&GUID_Ez75PreservedKeyAlt9, {'9', TF_MOD_ALT}, L"Ez75 Select Candidate 9 (Alt+9)"},
+    {&GUID_Ez75PreservedKeyAlt0, {'0', TF_MOD_ALT}, L"Ez75 Select Candidate 10 (Alt+0)"},
+};
+
 void setCompartmentDword(ITfThreadMgr *threadMgr, TfClientId clientId,
                          REFGUID rguid, DWORD value) {
     if (threadMgr == nullptr) {
@@ -302,6 +321,7 @@ void EzTextService::syncPreservedKeys() {
 }
 
 void EzTextService::uninitPreservedKeys() {
+    uninitCandidateAltKeys();
     if (threadMgr_ == nullptr) {
         leftShiftPreserved_ = false;
         ctrlSpacePreserved_ = false;
@@ -326,6 +346,56 @@ void EzTextService::uninitPreservedKeys() {
         leftShiftPreserved_ = false;
         ctrlSpacePreserved_ = false;
     }
+}
+
+void EzTextService::syncCandidateAltKeys() {
+    const bool want = isChineseMode_ && engineReady_ &&
+                      (engine_.mode() == EzMode::SENTENCE ||
+                       engine_.mode() == EzMode::SHOWING);
+    if (want == candidateAltPreserved_) {
+        return;
+    }
+    if (!want) {
+        uninitCandidateAltKeys();
+        return;
+    }
+    if (threadMgr_ == nullptr || clientId_ == TF_CLIENTID_NULL) {
+        return;
+    }
+    ITfKeystrokeMgr *keyMgr = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(
+            IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) ||
+        keyMgr == nullptr) {
+        return;
+    }
+    bool anyOk = false;
+    for (const auto &spec : kCandidateAltKeys) {
+        if (SUCCEEDED(keyMgr->PreserveKey(
+                clientId_, *spec.guid, &spec.key, spec.desc,
+                static_cast<ULONG>(wcslen(spec.desc))))) {
+            anyOk = true;
+        }
+    }
+    candidateAltPreserved_ = anyOk;
+    keyMgr->Release();
+}
+
+void EzTextService::uninitCandidateAltKeys() {
+    if (!candidateAltPreserved_) {
+        return;
+    }
+    if (threadMgr_ != nullptr) {
+        ITfKeystrokeMgr *keyMgr = nullptr;
+        if (SUCCEEDED(threadMgr_->QueryInterface(
+                IID_ITfKeystrokeMgr, reinterpret_cast<void **>(&keyMgr))) &&
+            keyMgr != nullptr) {
+            for (const auto &spec : kCandidateAltKeys) {
+                keyMgr->UnpreserveKey(*spec.guid, &spec.key);
+            }
+            keyMgr->Release();
+        }
+    }
+    candidateAltPreserved_ = false;
 }
 
 void EzTextService::initLangBar() {
@@ -434,6 +504,7 @@ void EzTextService::onCandidateClicked(size_t indexInPage) {
     if (res.uiDirty || !res.commitUtf8.empty()) {
         applyProcessResultAndUi(activeContext_, std::move(res));
     }
+    syncCandidateAltKeys();
 }
 
 void EzTextService::initDisplayAttributeAtom() {
@@ -504,6 +575,7 @@ bool EzTextService::isCtrlSpaceToggleEnabled() const {
 void EzTextService::toggleChineseMode(ITfContext *pic) {
     isChineseMode_ = !isChineseMode_;
     hideCandidateWindow();
+    uninitCandidateAltKeys();
     if (engineReady_) {
         engine_.reset(true);
         engine_.flushLearning();
@@ -559,6 +631,7 @@ STDMETHODIMP EzTextService::OnSetFocus(ITfDocumentMgr *pdimFocus,
     }
     setActiveContext(nullptr);
     leftShiftTracker_.reset();
+    uninitCandidateAltKeys();
     if (engineReady_) {
         engine_.reset(true);
         engine_.flushLearning();
@@ -582,6 +655,7 @@ STDMETHODIMP EzTextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
         hideCandidateWindow();
         leftShiftTracker_.reset();
+        uninitCandidateAltKeys();
         if (engineReady_) {
             engine_.flushLearning();
         }
@@ -674,6 +748,7 @@ STDMETHODIMP EzTextService::OnKeyDown(ITfContext *pic, WPARAM wParam,
     if (pic != nullptr && (res.uiDirty || !res.commitUtf8.empty())) {
         applyProcessResultAndUi(pic, std::move(res));
     }
+    syncCandidateAltKeys();
 
     return S_OK;
 }
@@ -724,6 +799,26 @@ STDMETHODIMP EzTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
         *pfEaten = TRUE;
         return S_OK;
     }
+
+    for (size_t i = 0; i < 10; ++i) {
+        if (IsEqualGUID(rguid, *kCandidateAltKeys[i].guid)) {
+            if (isChineseMode_ && engineReady_) {
+                leftShiftTracker_.reset();
+                EzProcessResult res = engine_.selectCandidateAt(i);
+                if (res.handled) {
+                    *pfEaten = TRUE;
+                    ITfContext *targetCtx =
+                        (pic != nullptr) ? pic : activeContext_;
+                    if (targetCtx != nullptr &&
+                        (res.uiDirty || !res.commitUtf8.empty())) {
+                        applyProcessResultAndUi(targetCtx, std::move(res));
+                    }
+                    syncCandidateAltKeys();
+                }
+            }
+            return S_OK;
+        }
+    }
     return S_OK;
 }
 
@@ -733,6 +828,7 @@ EzTextService::OnCompositionTerminated(TfEditCookie ecWrite,
                                        ITfComposition *pComposition) {
     UNREFERENCED_PARAMETER(ecWrite);
     hideCandidateWindow();
+    uninitCandidateAltKeys();
     if (pComposition == composition_) {
         releaseComposition();
     }

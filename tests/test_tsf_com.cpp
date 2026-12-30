@@ -71,6 +71,26 @@ void testKeyTranslation() {
     assert(alt2.unicode == '2');
     std::memset(state, 0, sizeof(state));
 
+    // WM_SYSKEYDOWN Alt context bit (lParam bit 29) sets alt=true even if VK_MENU is unset
+    auto alt2Ctx = translateWinKeyToEzKeyEvent('2', 1L << 29, state, hkl);
+    assert(alt2Ctx.alt && !alt2Ctx.ctrl && !alt2Ctx.win);
+    assert(alt2Ctx.unicode == '2');
+
+    // All 10 Alt+digit preserved-key GUIDs must be distinct and non-null
+    const GUID altGuids[10] = {
+        GUID_Ez75PreservedKeyAlt0, GUID_Ez75PreservedKeyAlt1,
+        GUID_Ez75PreservedKeyAlt2, GUID_Ez75PreservedKeyAlt3,
+        GUID_Ez75PreservedKeyAlt4, GUID_Ez75PreservedKeyAlt5,
+        GUID_Ez75PreservedKeyAlt6, GUID_Ez75PreservedKeyAlt7,
+        GUID_Ez75PreservedKeyAlt8, GUID_Ez75PreservedKeyAlt9,
+    };
+    for (int i = 0; i < 10; ++i) {
+        assert(!IsEqualGUID(altGuids[i], GUID_NULL));
+        for (int j = i + 1; j < 10; ++j) {
+            assert(!IsEqualGUID(altGuids[i], altGuids[j]));
+        }
+    }
+
     // Ctrl+, / Ctrl+. / Ctrl+; / Ctrl+' resolve punctuation while preserving ctrl=true
     state[VK_CONTROL] = 0x80;
     auto ctrlComma = translateWinKeyToEzKeyEvent(VK_OEM_COMMA, 0, state, hkl);

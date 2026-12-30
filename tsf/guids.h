@@ -33,6 +33,18 @@ EXTERN_C const GUID GUID_Ez75DisplayAttributeConverted;
 // {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9018}
 EXTERN_C const GUID GUID_Ez75DisplayAttributeTarget;
 
+// {7B4E2A91-6C3D-4F8A-9E12-3D5C7A8B9020..9029}
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt0;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt1;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt2;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt3;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt4;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt5;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt6;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt7;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt8;
+EXTERN_C const GUID GUID_Ez75PreservedKeyAlt9;
+
 // Official Windows system tray input-mode language bar item GUID:
 // {2C77A81E-41CC-4178-A3A7-5F8A987568E6}
 EXTERN_C const GUID GUID_LBI_INPUTMODE;
