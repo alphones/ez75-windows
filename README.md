@@ -41,6 +41,7 @@
 | [docs/ARCHITECTURE_WINDOWS.md](docs/ARCHITECTURE_WINDOWS.md) | Windows TSF 系統架構、Direct2D UI、AppContainer 與多行程同步設計 |
 | [docs/DICTIONARY_SPEC.md](docs/DICTIONARY_SPEC.md) | 詞庫與 `.ezdict` 記憶體映射二進位格式規格 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 分期開發路線圖（M0–M4）與驗收清單 |
+| [docs/SYNC_TO_FCITX5.md](docs/SYNC_TO_FCITX5.md) | 反向同步至 Linux 版 `ez75-fcitx5` 的 Handoff 指引（授權檔與 75 個 Big5 缺字） |
 
 ---
 
