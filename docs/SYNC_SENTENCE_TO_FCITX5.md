@@ -1,6 +1,6 @@
-# 跨平台移植 Handoff：`ez75-windows`（`main` / `v1.1`）→ `ez75-fcitx5`
+# 跨平台移植 Handoff：`ez75-windows`（`main` / `v1.1.1`）→ `ez75-fcitx5`
 
-本文件提供 Linux 端（或跨主機 Agent）將 **`ez75-windows` `main` 分支（`v1.1`）** 已完成的「**雙模式（經典逐字詞 ＋ 無空白連續流）＋ 單一統一合成詞庫（`ez75-main.ezdict`）＋ 離線台灣繁中 Viterbi 整句猜字引擎（`ez75-lm.ezlm`）**」完整移植至 [`alphones/ez75-fcitx5`](https://github.com/alphones/ez75-fcitx5) 的權威交接指引。
+本文件提供 Linux 端（或跨主機 Agent）將 **`ez75-windows` `main` 分支（`v1.1.1`）** 已完成的「**雙模式（經典逐字詞 ＋ 無空白連續流）＋ 單一統一合成詞庫（`ez75-main.ezdict`）＋ 離線台灣繁中 Viterbi 整句猜字引擎（`ez75-lm.ezlm`）**」完整移植至 [`alphones/ez75-fcitx5`](https://github.com/alphones/ez75-fcitx5) 的權威交接指引。
 
 > **已取代舊版同步文件**：本文件涵蓋 `v1.0.1` 的 [SYNC_TO_FCITX5.md](SYNC_TO_FCITX5.md) 所有變更（授權檔 `ezphrase.txt`、`NOTICE.md` 與 75 個 Big5 缺字如「喆」），Linux 端可直接以本文件為單一準據建置新版。
 >
@@ -10,8 +10,8 @@
 
 ## 1. 來源基準與分支策略
 
-- **來源倉庫**：`https://github.com/alphones/ez75-windows`（**`main` 分支 / `v1.1.0`**）
-  - 提示：待 Windows 端執行 `git push origin main` 後，下方 `raw.githubusercontent.com/.../main/...` 連結即可直接存取；若跨目錄本機作業，亦可直接自 `ez75-windows/` 複製。
+- **來源倉庫**：`https://github.com/alphones/ez75-windows`（**`main` 分支 / `v1.1.1`**）
+  - `raw.githubusercontent.com/.../main/...` 連結已上線，可直接存取；若跨目錄本機作業，亦可直接自 `ez75-windows/` 複製。
 - **目標倉庫**：`https://github.com/alphones/ez75-fcitx5`
   - 建議於 `ez75-fcitx5` 先保留目前經典版作為 Git tag（例如 `v1.0.x-classic`）或分支，再於 `main` 或新分支整合本版。
 
@@ -104,6 +104,17 @@ Option<EzSentenceMode> sentenceMode{
 4. **候選窗渲染**：
    - 當 `compactHorizontalStrip == true` 時，可設 Fcitx5 候選列表 `setLayoutHint(CandidateLayoutHint::Horizontal)` 呈現單排精簡橫條；按下 `Down` 展開完整多頁時切換為 `CandidateLayoutHint::Vertical`。
    - **重要**：未展開直排多頁窗時，**絕不可用無修飾 `0–9` 數字鍵選字**（數字鍵是輕鬆法字根）。
+5. **鍵盤事件與修飾鍵攔截防踩坑規範（對應 Windows `v1.1.1` 實測修復）**：
+   - **`Alt + 1..5`（橫排條）與 `Alt + 1..9/0`（直排窗）選字**：
+     - **不可**直接比對 `event.key().states() == KeyState::Alt`（Linux 上 `NumLock` / `CapsLock` / `Mod2` 位元會導致比對失敗）；務必使用 `states.test(KeyState::Alt) && !states.test(KeyState::Ctrl) && !states.test(KeyState::Super)`（排除 `NumLock`/`CapsLock` 干擾）。
+     - 務必檢查 `event.rawKey().sym()`（比對 `FcitxKey_1`..`FcitxKey_9`、`FcitxKey_0` 及 `FcitxKey_KP_1`..`FcitxKey_KP_0`），避免帶 `Alt` 時 `sym()` 被轉譯成無效字元。
+     - **僅在 `mode == EzMode::SENTENCE` 或 `EzMode::SHOWING` 且索引位於有效候選範圍內時**處理並呼叫 `event.filterAndAccept()`（攔截送往瀏覽器／終端機／選單列的分頁快捷鍵）；處於待機（`IDLE`）、組碼（`CODING`）、臨時英文（`ENGLISH`）或索引超出候選數量時**不可**呼叫 `filterAndAccept()`，確保應用程式原生 `Alt + 1..9` 快捷鍵完全不受影響。
+     - `event.isRelease()` 一律放行，且不可吃掉單獨的 `Alt_L` / `Alt_R` 鍵事件，避免造成桌面或視窗選單列卡鍵。
+   - **`Ctrl + ,` / `Ctrl + .` / `Ctrl + ;` / `Ctrl + '` 標點快捷鍵**：
+     - 同樣以 `states.test(KeyState::Ctrl) && !states.test(KeyState::Alt) && !states.test(KeyState::Super)` 搭配 `event.rawKey().sym()`（`FcitxKey_comma` / `FcitxKey_period` / `FcitxKey_semicolon` / `FcitxKey_apostrophe`）判斷（X11/Wayland 下帶 `Ctrl` 通常不會產出可列印 UTF-8 字元）。
+     - **僅於 `ContinuousStream` 模式下攔截**；經典模式（`Off`）完全放行，避免搶佔編輯器（如 VS Code）的 `Ctrl+.` Quick Fix 等原生快捷鍵。
+   - **`\` →「的」與 `\` 注音反查共存**：
+     - 確認單鍵 `\` 走 `codeToRadicals("\\")` 而非 `codeToZhuyin`，且 `build_ezsynth.py` 已保留 1 碼 `\ 的`、2 碼 `\\ ＼` 與非開頭 `,i\6'bw`（我的電腦），同時排除長度 ≥ 2 且以 `\` 開頭的合成詞與縮寫。
 
 ### 步驟 D — `CMakeLists.txt`
 1. 將 `src/ezdict.cpp`、`src/ezlm.cpp`、`src/ezdecoder.cpp` 加入 `ez75table`。
@@ -126,6 +137,7 @@ Option<EzSentenceMode> sentenceMode{
 - 保留 `ez75-learning.tsv` 跨平台相容格式（`U`/`B`/`P` 紀錄）。
 - 經典模式（`Off`）精確查詢碼長上限 **4 碼**；保留 `\`+`Space` →「的」、`gr` / `\5k6` →「喆」、`,bj` / `om,j` 縮寫與 `om,j2` 動態以詞定字。
 - 連續流模式（`ContinuousStream`）僅查詢 `FULL_CODE_BIT=1` 條目；未展開直排多頁窗時，`0–9` 數字鍵必須保持為合法字根。
+- **組字期間 `Alt + 1..5`（橫排條）／`Alt + 1..9/0`（直排窗）必須能直接選字且不被瀏覽器／選單列搶走**；非組字期間或超出候選數時必須放行交還應用程式。
 - 保留內部 ID `ez75` / `ez75table` 與對外顯示名稱「輕鬆輸入法2027」。
 
 ---
@@ -141,3 +153,7 @@ Option<EzSentenceMode> sentenceMode{
 - [ ] **提示使用者手動執行 `sudo ./deploy.sh`**（Agent 不可執行互動式 `sudo`），並於 Fcitx5 實機測試：
   - 經典模式（`Off`）：`\` + `Space` →「的」（續打自動上屏）、`,bj` →「小朋友」／「牛肉麵」、`om,j` →「人工智慧」、`om,j2` → 含「工」、`gr` / `\5k6` → 含「喆」。
   - 連續流（`ContinuousStream`）：`\` →「的」、`,i\6'bw` →「我的電腦」、`myvbypwp4barmmy` →「不好意思請問一下」、`z4/r6'bw,,,,ci` →「這台電腦多少錢」、`k7.mg'g//r1'` →「大家一起去台北」、`Ctrl+,` / `!` / `?` 自動整句上屏、`...` / `---` / `()` / `[]`。
+  - **跨視窗類型修飾鍵實測**（於原生 **GTK/Qt 程式** 與 **Chromium/Electron** 如 Chrome、VS Code 各測一次）：
+    - 連續流組字中按 `Alt + 1..5` 能立即鎖定對應橫排候選，**不觸發分頁切換或視窗選單列**；按 `Enter` 上屏回到 `IDLE` 後，`Alt + 1..5` 恢復為應用程式原本快捷鍵。
+    - 連續流組字中按 `↓` 展開直排窗後，`1..9/0` 與 `Alt + 1..9/0` 皆可選字；未開直排窗時直接按 `0–9` 仍作為輕鬆字根輸入。
+    - 連續流中 `Ctrl+,` / `Ctrl+.` / `Ctrl+;` / `Ctrl+'` 正常整句上屏並附全形標點；切換至經典模式（`Off`）後 `Ctrl+.` 等快捷鍵交還應用程式。
